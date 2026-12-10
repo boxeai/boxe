@@ -46,6 +46,18 @@ type ReadyStatus struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
+// FixupRequest is sent by boxe-runner over AF_VSOCK to POST /fixup after a
+// snapshot restore, snapshot branch, or in-place resume to reseed kernel
+// entropy, step CLOCK_REALTIME, rotate boot_id/machine-id/hostname, and flush
+// eth0 neighbor state before egress traffic resumes.
+type FixupRequest struct {
+	EntropySeed []byte `json:"entropy_seed,omitempty"`
+	BootID      string `json:"boot_id,omitempty"`
+	MachineID   string `json:"machine_id,omitempty"`
+	Hostname    string `json:"hostname,omitempty"`
+	UnixNano    int64  `json:"unix_nano,omitempty"`
+}
+
 // ExecStart is the first JSON line sent by a client after upgrading POST /exec.
 type ExecStart struct {
 	Command []string `json:"command"`

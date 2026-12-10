@@ -23,6 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 
@@ -57,6 +58,7 @@ type Config struct {
 	EgressTLS      *tls.Config
 	TokenPath      string
 	Kube           kubernetes.Interface
+	Dynamic        dynamic.Interface
 	Log            *slog.Logger
 }
 
@@ -64,9 +66,11 @@ type managedVM struct {
 	podUID    string
 	namespace string
 	podName   string
+	pod       *corev1.Pod
 	spec      firecracker.JailerSpec
 	br        *bridge.Server
 	term      *terminator.Terminator
+	paused    bool
 }
 
 // Reconciler watches Anchor Pods scheduled to Config.NodeName and drives their
@@ -80,6 +84,9 @@ type Reconciler struct {
 	mu       sync.Mutex
 	vms      map[string]*managedVM // podUID -> managedVM
 	starting map[string]bool       // podUID currently starting
+
+	snapMu   sync.Mutex
+	snapBusy map[string]bool // snapshotUID currently processing
 }
 
 // New creates a node Reconciler connected to host systemd.
@@ -133,6 +140,7 @@ func New(ctx context.Context, cfg Config) (*Reconciler, error) {
 		informer: inf,
 		vms:      make(map[string]*managedVM),
 		starting: make(map[string]bool),
+		snapBusy: make(map[string]bool),
 	}, nil
 }
 
@@ -172,6 +180,7 @@ func (r *Reconciler) Run(ctx context.Context) error {
 
 	r.cfg.Log.Info("boxe-runner pod informer synced", "node", r.cfg.NodeName)
 	r.syncHostUnits(ctx)
+	r.startSnapshotInformer(ctx, stopCh)
 
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -309,6 +318,7 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		podUID:    podUID,
 		namespace: pod.Namespace,
 		podName:   pod.Name,
+		pod:       pod.DeepCopy(),
 		spec:      spec,
 		br:        br,
 		term:      term,
@@ -338,12 +348,21 @@ func (r *Reconciler) reconcilePod(ctx context.Context, pod *corev1.Pod) {
 	}
 
 	r.mu.Lock()
-	if _, exists := r.vms[podUID]; exists || r.starting[podUID] {
-		r.mu.Unlock()
+	_, exists := r.vms[podUID]
+	isStarting := r.starting[podUID]
+	if !exists && !isStarting {
+		r.starting[podUID] = true
+	}
+	r.mu.Unlock()
+	if exists {
+		if vmSpec, err := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec]); err == nil {
+			r.setPaused(ctx, pod, vmSpec.Paused)
+		}
 		return
 	}
-	r.starting[podUID] = true
-	r.mu.Unlock()
+	if isStarting {
+		return
+	}
 
 	defer func() {
 		r.mu.Lock()
@@ -368,6 +387,9 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 	vmSpec, err := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec])
 	if err != nil {
 		return fmt.Errorf("parse vm-spec annotation: %w", err)
+	}
+	if vmSpec.FromSnapshot != "" {
+		return r.launchFromSnapshot(ctx, pod, vmSpec)
 	}
 
 	// Wait until kubelet creates the pod's emptyDir volume directory.
@@ -514,6 +536,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		podUID:    podUID,
 		namespace: pod.Namespace,
 		podName:   pod.Name,
+		pod:       pod.DeepCopy(),
 		spec:      spec,
 		br:        br,
 		term:      term,

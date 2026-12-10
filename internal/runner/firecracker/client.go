@@ -145,6 +145,39 @@ func (c *Client) PatchVMState(ctx context.Context, state string) error {
 	return c.do(ctx, http.MethodPatch, "/vm", map[string]string{"state": state}, nil)
 }
 
+// SnapshotCreateParams configures PUT /snapshot/create.
+type SnapshotCreateParams struct {
+	SnapshotType string `json:"snapshot_type,omitempty"` // "Full"
+	SnapshotPath string `json:"snapshot_path"`
+	MemFilePath  string `json:"mem_file_path"`
+}
+
+// CreateSnapshot writes a Full snapshot (vmstate + mem_file) of a Paused VM.
+func (c *Client) CreateSnapshot(ctx context.Context, p SnapshotCreateParams) error {
+	if p.SnapshotType == "" {
+		p.SnapshotType = "Full"
+	}
+	return c.do(ctx, http.MethodPut, "/snapshot/create", p, nil)
+}
+
+// MemBackend configures the memory backing for PUT /snapshot/load.
+type MemBackend struct {
+	BackendType string `json:"backend_type"` // "File"
+	BackendPath string `json:"backend_path"`
+}
+
+// SnapshotLoadParams configures PUT /snapshot/load.
+type SnapshotLoadParams struct {
+	SnapshotPath string     `json:"snapshot_path"`
+	MemBackend   MemBackend `json:"mem_backend"`
+	ResumeVM     bool       `json:"resume_vm"`
+}
+
+// LoadSnapshot restores a VM from a Full snapshot and optionally resumes vCPUs.
+func (c *Client) LoadSnapshot(ctx context.Context, p SnapshotLoadParams) error {
+	return c.do(ctx, http.MethodPut, "/snapshot/load", p, nil)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	var r io.Reader
 	if body != nil {

@@ -109,6 +109,12 @@ func (s JailerSpec) CleanupChroot() error {
 	return os.RemoveAll(s.VMDir())
 }
 
+// ReflinkOrCopy XFS-reflinks src to dst (falling back to a copy on filesystems
+// without FICLONE) with permissions mode.
+func ReflinkOrCopy(src, dst string, mode os.FileMode) error {
+	return cloneOrCopyFile(src, dst, mode)
+}
+
 func cloneOrCopyFile(src, dst string, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {

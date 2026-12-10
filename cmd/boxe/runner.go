@@ -19,6 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -84,6 +85,10 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 		if err != nil {
 			return fmt.Errorf("kubernetes client: %w", err)
 		}
+		dyn, err := dynamic.NewForConfig(restCfg)
+		if err != nil {
+			return fmt.Errorf("dynamic kubernetes client: %w", err)
+		}
 		var egressTLS *tls.Config
 		if *egressAddr != "" {
 			src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trustBundle)
@@ -107,6 +112,7 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 			EgressTLS:      egressTLS,
 			TokenPath:      *egressToken,
 			Kube:           kube,
+			Dynamic:        dyn,
 			Log:            log,
 		})
 		if err != nil {

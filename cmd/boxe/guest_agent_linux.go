@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -183,6 +185,7 @@ func runGuestAgent(ctx context.Context, args []string, log *slog.Logger) error {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
 	mux.HandleFunc("POST /start", ag.handleStart)
+	mux.HandleFunc("POST /fixup", ag.handleFixup)
 	mux.HandleFunc("GET /ready", ag.handleReady)
 	mux.HandleFunc("GET /logs", ag.handleLogs)
 	mux.HandleFunc("POST /exec", ag.handleExec)
@@ -529,4 +532,77 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	send(guestproto.ExecFrame{Type: "exit", ExitCode: code})
+}
+
+const (
+	ioctlRNDADDENTROPY = 0x40085203
+	ioctlRNDRESEEDCRNG = 0x5207
+)
+
+func (a *guestAgentServer) handleFixup(w http.ResponseWriter, r *http.Request) {
+	var req guestproto.FixupRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "decode fixup request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(req.EntropySeed) > 0 {
+		if err := reseedKernelEntropy(req.EntropySeed); err != nil {
+			http.Error(w, "reseed entropy: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if req.UnixNano > 0 {
+		ts := unix.NsecToTimespec(req.UnixNano)
+		if err := unix.ClockSettime(unix.CLOCK_REALTIME, &ts); err != nil {
+			a.log.Warn("clock_settime failed", "err", err)
+		}
+	}
+	if req.BootID != "" {
+		const bootIDFile = "/run/boxe/boot_id"
+		if err := os.MkdirAll("/run/boxe", 0o755); err == nil {
+			if err := os.WriteFile(bootIDFile, []byte(req.BootID+"\n"), 0o444); err == nil {
+				_ = unix.Unmount("/proc/sys/kernel/random/boot_id", unix.MNT_DETACH)
+				_ = unix.Mount(bootIDFile, "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, "")
+			}
+		}
+	}
+	if req.MachineID != "" {
+		_ = os.WriteFile("/etc/machine-id", []byte(req.MachineID+"\n"), 0o444)
+		if st, err := os.Stat(filepath.Join(guestRootfsDir, "etc")); err == nil && st.IsDir() {
+			_ = os.WriteFile(filepath.Join(guestRootfsDir, "etc", "machine-id"), []byte(req.MachineID+"\n"), 0o444)
+		}
+	}
+	if req.Hostname != "" {
+		_ = unix.Sethostname([]byte(req.Hostname))
+	}
+	// Flush eth0 neighbor table and restore the constant gateway ARP entry.
+	_ = exec.Command("ip", "neigh", "flush", "dev", "eth0").Run()
+	_ = exec.Command("ip", "neigh", "replace", "10.200.0.1", "lladdr", "02:fc:00:00:00:01", "nud", "permanent", "dev", "eth0").Run()
+
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
+func reseedKernelEntropy(seed []byte) error {
+	f, err := os.OpenFile("/dev/urandom", os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	// struct rand_pool_info { int entropy_count; int buf_size; __u8 buf[]; }
+	buf := make([]byte, 8+len(seed))
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(seed)*8))
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(len(seed)))
+	copy(buf[8:], seed)
+
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), ioctlRNDADDENTROPY, uintptr(unsafe.Pointer(&buf[0])))
+	if errno != 0 {
+		return fmt.Errorf("RNDADDENTROPY: %w", errno)
+	}
+	_, _, errno = unix.Syscall(unix.SYS_IOCTL, f.Fd(), ioctlRNDRESEEDCRNG, 0)
+	if errno != 0 {
+		return fmt.Errorf("RNDRESEEDCRNG: %w", errno)
+	}
+	return nil
 }
