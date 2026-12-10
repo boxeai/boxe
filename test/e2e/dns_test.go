@@ -179,7 +179,6 @@ type dnsEvent struct {
 	Decision  string `json:"decision"`
 	Reason    string `json:"reason"`
 	Mode      string `json:"mode"`
-	Node      string `json:"node"`
 	Sandbox   struct {
 		SPIFFEID    string `json:"spiffe_id"`
 		Namespace   string `json:"namespace"`
@@ -372,7 +371,7 @@ func TestDNSRelay(t *testing.T) {
 		}
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
-				!slices.Contains(egressPods, ev.Instance) || !strings.HasPrefix(ev.Instance, "boxe-egress-") || ev.Node != "" ||
+				!slices.Contains(egressPods, ev.Instance) || !strings.HasPrefix(ev.Instance, "boxe-egress-") ||
 				ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
 				// Every Sandbox is claimed: .../sandbox/<claim>.
 				ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name ||

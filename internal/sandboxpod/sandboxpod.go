@@ -54,31 +54,3 @@ func RuntimeClassAllowed(pod *corev1.Pod, allowed []string) bool {
 	rc := RuntimeClass(pod)
 	return rc != "" && slices.Contains(allowed, rc)
 }
-
-// Privileged reports whether any container of the pod (init and ephemeral
-// ones too) asks for privileged: true. Inside a Kata VM that is root with
-// every capability over the Guest only, while the runtime sets
-// privileged_without_host_devices; boxe-node checks that setting
-// before it registers such a pod (internal/nodeagent).
-func Privileged(pod *corev1.Pod) bool {
-	if pod == nil {
-		return false
-	}
-	priv := func(sc *corev1.SecurityContext) bool { return sc != nil && sc.Privileged != nil && *sc.Privileged }
-	for _, c := range pod.Spec.InitContainers {
-		if priv(c.SecurityContext) {
-			return true
-		}
-	}
-	for _, c := range pod.Spec.Containers {
-		if priv(c.SecurityContext) {
-			return true
-		}
-	}
-	for _, c := range pod.Spec.EphemeralContainers {
-		if priv(c.SecurityContext) {
-			return true
-		}
-	}
-	return false
-}

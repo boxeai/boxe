@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/sigv4"
 )
 
 // envoyAcker plays Envoy's side of LDS: it acknowledges every snapshot.
@@ -52,7 +55,7 @@ func newHarness(t *testing.T, ack bool) *harness {
 	}
 	return &harness{w: w, out: out, tables: tables, srv: &Server{
 		Auth: w.auth(), Tables: tables, Events: &Events{W: out, Instance: "boxe-egress-x", Now: func() time.Time { return now }},
-		Log: log, Now: func() time.Time { return now }, TableWait: 200 * time.Millisecond,
+		Log: log, Now: func() time.Time { return now },
 	}}
 }
 
@@ -346,4 +349,17 @@ func (f *fakeStream) Recv() (*extprocv3.ProcessingRequest, error) {
 func (f *fakeStream) Send(r *extprocv3.ProcessingResponse) error {
 	f.sent = append(f.sent, r)
 	return nil
+}
+
+// handle is handleHeaders for headers that each occur once, sorted by
+// name, with a body to follow.
+func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	var st headerStats
+	var list []sigv4.Header
+	for _, k := range slices.Sorted(maps.Keys(hdrs)) {
+		st.add(k, hdrs[k])
+		list = append(list, sigv4.Header{Name: k, Value: hdrs[k]})
+	}
+	resp, _ := s.handleHeaders(ctx, attrs, hdrs, st, list, false)
+	return resp
 }

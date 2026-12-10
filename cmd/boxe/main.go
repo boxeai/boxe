@@ -70,13 +70,6 @@ func runMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "ca-publish":
 		log = jsonLogger(stdout, slog.LevelInfo)
 		err = runCAPublish(ctx, rest, log)
-	case "ca":
-		if len(rest) == 0 || rest[0] != "publish" {
-			err = usageError("usage: boxe ca publish [flags]\n")
-		} else {
-			log = jsonLogger(stdout, slog.LevelInfo)
-			err = runCAPublish(ctx, rest[1:], log)
-		}
 	case "certminter":
 		log = jsonLogger(stderr, slog.LevelInfo)
 		err = runCertminter(ctx, rest, log)

@@ -54,7 +54,6 @@ type Refusal struct {
 	Status  int
 	Reason  Reason
 	Detail  string
-	Peer    *EventPeer
 	Sandbox *EventSandbox
 }
 

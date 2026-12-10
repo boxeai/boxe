@@ -286,7 +286,7 @@ func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured
 func readyStatus(t *testing.T) v1alpha1.SandboxStatus {
 	t.Helper()
 	w := newWorld(t, standard(t))
-	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD, testNow)
+	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD)
 	if err != nil {
 		t.Fatal(err)
 	}

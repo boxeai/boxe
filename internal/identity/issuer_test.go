@@ -327,7 +327,7 @@ func TestServingCertificate(t *testing.T) {
 	// If an intermediate expires before its leaf (cert-manager does not cap
 	// leaf NotAfter), Problem and GetCertificate fail closed at the
 	// intermediate's expiry even while the leaf is still valid.
-	shortRoot, err := localca.NewRoot("short", localca.KeyTypeECDSAP256, 48*time.Hour, "")
+	shortRoot, err := localca.NewRoot("short", localca.KeyTypeECDSAP256, 48*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

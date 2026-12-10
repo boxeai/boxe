@@ -181,7 +181,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 
 	c := &sandboxcli.Clients{Kube: r.Kube, Dynamic: r.Dynamic}
-	sum, err := sandboxcli.ClaimSummary(ctx, c, ns, name, r.TrustDomain, r.now())
+	sum, err := sandboxcli.ClaimSummary(ctx, c, ns, name, r.TrustDomain)
 	if err != nil {
 		r.count("error")
 		return RequeuePending, fmt.Errorf("summarizing SandboxClaim %s/%s: %w", ns, name, err)
@@ -298,11 +298,6 @@ func notOwned(kind, name, ns string) *failure {
 
 // readClass reads the SandboxClass live.
 func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.SandboxClass, *failure, error) {
-	if name == "" {
-		// A Sandbox stored by an older boxe (spec.template, no className).
-		return nil, &failure{v1alpha1.ReasonClassNotFound,
-			"the Sandbox names no SandboxClass (made by an older boxe?): delete it and create it again from a class"}, nil
-	}
 	u, err := r.Dynamic.Resource(ClassGVR).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):

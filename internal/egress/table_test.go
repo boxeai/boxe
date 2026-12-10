@@ -3,7 +3,9 @@ package egress
 import (
 	"math/rand/v2"
 	"os"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -203,4 +205,40 @@ func TestBuildListener(t *testing.T) {
 
 func protoEqual(a, b interface{ ProtoReflect() protoreflect.Message }) bool {
 	return proto.Equal(a, b)
+}
+
+var regexCache sync.Map // expression -> *regexp.Regexp
+
+func fullMatch(expr, s string) bool {
+	re, ok := regexCache.Load(expr)
+	if !ok {
+		re, _ = regexCache.LoadOrStore(expr, regexp.MustCompile(`^(?:`+expr+`)$`))
+	}
+	return re.(*regexp.Regexp).MatchString(s)
+}
+
+// Lookup evaluates the table the way the generated Envoy matcher does, for
+// a TLS connection with server name sni (empty when there was none) on the
+// dialed port, so tests can hold the matcher and policy.Decide together.
+func (t Table) Lookup(sni string, port uint16) string {
+	if !fullMatch(SNIPresent, sni) {
+		return ChainSNIMissing
+	}
+	for _, pt := range t.Ports {
+		if pt.Port != port {
+			continue
+		}
+		if c, ok := pt.Exact[sni]; ok {
+			return c
+		}
+		for _, w := range pt.Wildcards {
+			if fullMatch(w.Regex, sni) {
+				return w.Chain
+			}
+		}
+		if pt.Any != "" && fullMatch(AnyRegex, sni) {
+			return pt.Any
+		}
+	}
+	return ChainDenyTLS
 }

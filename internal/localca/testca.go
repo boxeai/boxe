@@ -13,10 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"math/big"
-	"net"
-	"strings"
 	"time"
 )
 
@@ -35,24 +32,16 @@ const (
 type Root struct {
 	Certificate *x509.Certificate
 	Key         crypto.Signer
-	// ConstrainTo is the DNS domain the root is name-constrained to, or
-	// empty; its intermediates carry the same constraints.
-	ConstrainTo string
 }
 
-// NewRoot generates a self-signed root valid for validity. With
-// constrainTo set it, and every intermediate it issues, is name-constrained
-// to that DNS domain (see nameConstrainedTo).
-func NewRoot(name string, keyType KeyType, validity time.Duration, constrainTo string) (*Root, error) {
-	if constrainTo != "" && (strings.HasPrefix(constrainTo, ".") || strings.HasSuffix(constrainTo, ".")) {
-		return nil, fmt.Errorf("name constraint %q: want a DNS domain", constrainTo)
-	}
+// NewRoot generates a self-signed root valid for validity.
+func NewRoot(name string, keyType KeyType, validity time.Duration) (*Root, error) {
 	key, err := newKey(keyType)
 	if err != nil {
 		return nil, err
 	}
 	notBefore := time.Now().Add(-time.Minute).Truncate(time.Second)
-	tmpl := caTemplate(pkix.Name{Organization: []string{"boxe"}, CommonName: name + " root " + rand.Text()[:8]}, notBefore, notBefore.Add(validity), constrainTo)
+	tmpl := caTemplate(pkix.Name{Organization: []string{"boxe"}, CommonName: name + " root " + rand.Text()[:8]}, notBefore, notBefore.Add(validity))
 	tmpl.SubjectKeyId, err = keyID(key.Public())
 	if err != nil {
 		return nil, err
@@ -61,7 +50,7 @@ func NewRoot(name string, keyType KeyType, validity time.Duration, constrainTo s
 	if err != nil {
 		return nil, err
 	}
-	return &Root{Certificate: cert, Key: key, ConstrainTo: constrainTo}, nil
+	return &Root{Certificate: cert, Key: key}, nil
 }
 
 // Renew returns the root re-issued as cert-manager renews it with
@@ -69,13 +58,13 @@ func NewRoot(name string, keyType KeyType, validity time.Duration, constrainTo s
 // Chains signed under the old certificate verify against the new one.
 func (r *Root) Renew(validity time.Duration) (*Root, error) {
 	notBefore := time.Now().Add(-time.Minute).Truncate(time.Second)
-	tmpl := caTemplate(r.Certificate.Subject, notBefore, notBefore.Add(validity), r.ConstrainTo)
+	tmpl := caTemplate(r.Certificate.Subject, notBefore, notBefore.Add(validity))
 	tmpl.SubjectKeyId = r.Certificate.SubjectKeyId
 	cert, err := sign(tmpl, tmpl, r.Key.Public(), r.Key)
 	if err != nil {
 		return nil, err
 	}
-	return &Root{Certificate: cert, Key: r.Key, ConstrainTo: r.ConstrainTo}, nil
+	return &Root{Certificate: cert, Key: r.Key}, nil
 }
 
 // NewIntermediate issues a signing intermediate from the root, valid for
@@ -90,7 +79,7 @@ func (r *Root) NewIntermediate(name string, keyType KeyType, validity time.Durat
 	if notAfter.After(r.Certificate.NotAfter) {
 		notAfter = r.Certificate.NotAfter
 	}
-	tmpl := caTemplate(pkix.Name{Organization: []string{"boxe"}, CommonName: name + " " + rand.Text()[:8]}, notBefore, notAfter, r.ConstrainTo)
+	tmpl := caTemplate(pkix.Name{Organization: []string{"boxe"}, CommonName: name + " " + rand.Text()[:8]}, notBefore, notAfter)
 	tmpl.SubjectKeyId, err = keyID(key.Public())
 	if err != nil {
 		return nil, err
@@ -106,7 +95,7 @@ func (r *Root) NewIntermediate(name string, keyType KeyType, validity time.Durat
 // GenerateCA is a fresh root (valid ten times validity) and an intermediate
 // from it valid for validity.
 func GenerateCA(name string, keyType KeyType, validity time.Duration) (*CA, error) {
-	r, err := NewRoot(name, keyType, 10*validity, "")
+	r, err := NewRoot(name, keyType, 10*validity)
 	if err != nil {
 		return nil, err
 	}
@@ -135,9 +124,9 @@ func RootPEM(certs ...*x509.Certificate) []byte {
 	return out
 }
 
-func caTemplate(subject pkix.Name, notBefore, notAfter time.Time, constrainTo string) *x509.Certificate {
+func caTemplate(subject pkix.Name, notBefore, notAfter time.Time) *x509.Certificate {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	t := &x509.Certificate{
+	return &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               subject,
 		NotBefore:             notBefore,
@@ -146,12 +135,6 @@ func caTemplate(subject pkix.Name, notBefore, notAfter time.Time, constrainTo st
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 	}
-	if constrainTo != "" {
-		t.PermittedDNSDomainsCritical = true
-		t.PermittedDNSDomains = []string{constrainTo}
-		t.ExcludedIPRanges = []*net.IPNet{{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}
-	}
-	return t
 }
 
 func sign(tmpl, parent *x509.Certificate, pub crypto.PublicKey, key crypto.Signer) (*x509.Certificate, error) {

@@ -6,7 +6,7 @@ import (
 	"log/slog"
 
 	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/installsettings"
 )
 
 // ProviderRegistry is the gateway's Credential Providers, by name (the host
@@ -35,12 +35,12 @@ func (r *ProviderRegistry) lookup(name string) *Provider {
 
 // ProviderDialer opens a client to a registered provider, pinned to its
 // SPIFFE ID.
-type ProviderDialer func(credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error)
+type ProviderDialer func(installsettings.ProviderRegistration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error)
 
 // DialProviders dials every registration, as the gateway starts. Dialling
 // is lazy in gRPC, so an unreachable provider is not an error here: its
 // calls fail UNAVAILABLE (503) until it answers.
-func DialProviders(regs []credprovider.Registration, dial ProviderDialer, log *slog.Logger) (*ProviderRegistry, []io.Closer, error) {
+func DialProviders(regs []installsettings.ProviderRegistration, dial ProviderDialer, log *slog.Logger) (*ProviderRegistry, []io.Closer, error) {
 	if log == nil {
 		log = slog.Default()
 	}

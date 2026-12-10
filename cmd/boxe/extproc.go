@@ -96,8 +96,8 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("--sandbox-runtime-classes: %w", err)
 	}
-	if *installNS != credprovider.InstallNamespace {
-		return fmt.Errorf("--namespace %q: CredentialProviders are pinned to service accounts of %s", *installNS, credprovider.InstallNamespace)
+	if *installNS != installsettings.Namespace {
+		return fmt.Errorf("--namespace %q: CredentialProviders are pinned to service accounts of %s", *installNS, installsettings.Namespace)
 	}
 	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
 	if err != nil {
@@ -209,11 +209,11 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
 		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
-	regs, err := credprovider.ParseProviders(*credProviders, *trustDomain)
+	regs, err := installsettings.ParseCredentialProviders(*credProviders, *trustDomain)
 	if err != nil {
 		return err
 	}
-	providers, closers, err := egress.DialProviders(regs, func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
+	providers, closers, err := egress.DialProviders(regs, func(r installsettings.ProviderRegistration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
 		cc, err := grpc.NewClient(r.Address, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(r.SPIFFEID)))))
 		if err != nil {
 			return nil, nil, err
@@ -294,16 +294,15 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 			},
 		}
 		fe, err = egress.NewFrontend(egress.FrontendConfig{
-			ListenAddr: *frontendListen,
-			ServerTLS:  feTLS,
-			EnvoyAddr:  *envoyAddr,
-			EnvoyTLS:   src.ClientConfig(tlsconfig.AuthorizeIDs(self)),
-			Auth:       auth,
-			Tables:     tables,
-			DNS:        dns,
-			Events:     events,
-			Tracker:    tracker,
-			Log:        log.With("component", "frontend"),
+			ServerTLS: feTLS,
+			EnvoyAddr: *envoyAddr,
+			EnvoyTLS:  src.ClientConfig(tlsconfig.AuthorizeIDs(self)),
+			Auth:      auth,
+			Tables:    tables,
+			DNS:       dns,
+			Events:    events,
+			Tracker:   tracker,
+			Log:       log.With("component", "frontend"),
 		})
 		if err != nil {
 			return err

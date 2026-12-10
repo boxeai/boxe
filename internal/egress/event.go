@@ -26,7 +26,6 @@ const (
 	ReasonRateLimited              Reason = "rate_limited"
 	ReasonIdentityStateUnknown     Reason = "identity_state_unknown"
 	ReasonSandboxNotFound          Reason = "sandbox_not_found"
-	ReasonSandboxUIDMismatch       Reason = "sandbox_uid_mismatch"
 	ReasonPodNotFound              Reason = "pod_not_found"
 	ReasonPodUIDMismatch           Reason = "pod_uid_mismatch"
 	ReasonPodNotActive             Reason = "pod_not_active"
@@ -79,7 +78,6 @@ type Event struct {
 	Mode        string            `json:"mode"`
 	WouldDeny   bool              `json:"would_deny,omitempty"`
 	Sandbox     *EventSandbox     `json:"sandbox,omitempty"`
-	Peer        *EventPeer        `json:"peer,omitempty"`
 	Verdict     string            `json:"verdict,omitempty"`
 	Policy      *EventPolicy      `json:"policy,omitempty"`
 	Rule        *EventRule        `json:"rule,omitempty"`
@@ -101,13 +99,6 @@ type EventSandbox struct {
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
 	ClaimUID    string `json:"claim_uid,omitempty"`
-}
-
-// EventPeer is an unverified certificate's claims, for CONNECT refusals at
-// tunnel steps 2 to 11.
-type EventPeer struct {
-	URISAN     string `json:"uri_san,omitempty"`
-	CertSHA256 string `json:"cert_sha256,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.

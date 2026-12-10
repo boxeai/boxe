@@ -127,16 +127,6 @@ func (t *StreamTracker) Register(b sandboxbinding.Binding, pol *policy.Policy, c
 	}
 }
 
-// ActiveCount returns the number of active streams currently tracked for podUID.
-func (t *StreamTracker) ActiveCount(podUID string) int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if tp, ok := t.pods[podUID]; ok {
-		return len(tp.streams)
-	}
-	return 0
-}
-
 // Changed schedules a debounced check of all tracked Sandboxes.
 func (t *StreamTracker) Changed() {
 	t.mu.Lock()

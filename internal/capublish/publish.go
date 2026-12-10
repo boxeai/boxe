@@ -118,20 +118,15 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Publish publishes every CA of cfg (or only the one named only), and the
+// Publish publishes every CA of cfg, and the
 // Guest trust bundle with the egress-mitm CA. A CA that fails is left as it
 // was and the others still run; the error names every failure.
-func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, only string, now time.Time, log *slog.Logger) error {
+func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, now time.Time, log *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	var errs []error
-	ran := 0
 	for _, ca := range cfg.CAs {
-		if only != "" && ca.Name != only {
-			continue
-		}
-		ran++
 		k := Known[ca.Name]
 		root, err := publishCA(ctx, cs, cfg.Namespace, ca, now, log)
 		if err != nil {
@@ -155,9 +150,6 @@ func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, only str
 			errs = append(errs, err)
 		}
 	}
-	if only != "" && ran == 0 {
-		return fmt.Errorf("CA %q is not configured", only)
-	}
 	return errors.Join(errs...)
 }
 
@@ -175,7 +167,7 @@ func publishCA(ctx context.Context, cs kubernetes.Interface, namespace string, c
 	if err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
-	if err := localca.CheckRoot(root, "", now); err != nil {
+	if err := localca.CheckRoot(root, now); err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
 	pemRoot := localca.RootPEM(root)

@@ -44,7 +44,6 @@ type decisionEvent struct {
 	Reason      string            `json:"reason"`
 	WouldDeny   bool              `json:"would_deny,omitempty"`
 	Sandbox     *eventSandbox     `json:"sandbox,omitempty"`
-	Peer        *eventPeer        `json:"peer,omitempty"`
 	Verdict     string            `json:"verdict,omitempty"`
 	Policy      *eventPolicy      `json:"policy,omitempty"`
 	Rule        *eventRule        `json:"rule,omitempty"`
@@ -57,10 +56,6 @@ type eventSandbox struct {
 	Namespace   string `json:"namespace"`
 	Name        string `json:"name"`
 	SandboxName string `json:"sandbox_name"`
-}
-
-type eventPeer struct {
-	URISAN string `json:"uri_san,omitempty"`
 }
 
 type eventPolicy struct {
@@ -483,9 +478,6 @@ func formatEventSandbox(ev *decisionEvent) string {
 		case ev.Sandbox.SPIFFEID != "":
 			return ev.Sandbox.SPIFFEID
 		}
-	}
-	if ev.Peer != nil && ev.Peer.URISAN != "" {
-		return ev.Peer.URISAN
 	}
 	return "-"
 }

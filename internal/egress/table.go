@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/boxeai/boxe/internal/policy"
 )
@@ -16,7 +15,6 @@ import (
 // Chain names in mitm_listener (mitm_listener.yaml). boxe-extproc tells the
 // legs apart by xds.filter_chain_name, which Envoy asserts.
 const (
-	ChainConnect       = "egress"
 	ChainMITM          = "egress_tls_mitm"
 	ChainCleartext     = "egress_cleartext"
 	ChainPassthrough   = "egress_passthrough"
@@ -125,43 +123,6 @@ func NewTable(p *policy.Policy) Table {
 	}
 	slices.SortFunc(t.Ports, func(a, b PortTable) int { return int(a.Port) - int(b.Port) })
 	return t
-}
-
-var regexCache sync.Map // expression -> *regexp.Regexp
-
-func fullMatch(expr, s string) bool {
-	re, ok := regexCache.Load(expr)
-	if !ok {
-		re, _ = regexCache.LoadOrStore(expr, regexp.MustCompile(`^(?:`+expr+`)$`))
-	}
-	return re.(*regexp.Regexp).MatchString(s)
-}
-
-// Lookup evaluates the table the way the generated Envoy matcher does, for
-// a TLS connection with server name sni (empty when there was none) on the
-// dialed port. It exists so tests can hold the matcher and policy.Decide
-// together; it is not on any request path.
-func (t Table) Lookup(sni string, port uint16) string {
-	if !fullMatch(SNIPresent, sni) {
-		return ChainSNIMissing
-	}
-	for _, pt := range t.Ports {
-		if pt.Port != port {
-			continue
-		}
-		if c, ok := pt.Exact[sni]; ok {
-			return c
-		}
-		for _, w := range pt.Wildcards {
-			if fullMatch(w.Regex, sni) {
-				return w.Chain
-			}
-		}
-		if pt.Any != "" && fullMatch(AnyRegex, sni) {
-			return pt.Any
-		}
-	}
-	return ChainDenyTLS
 }
 
 // portString is how the dialed port appears in dev.boxe.connect.port.

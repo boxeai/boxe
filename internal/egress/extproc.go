@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -50,9 +49,6 @@ type Server struct {
 	Events *Events
 	Log    *slog.Logger
 	Now    func() time.Time
-	// TableWait bounds how long a CONNECT waits for Envoy to acknowledge a
-	// listener holding its table (default tableWait).
-	TableWait time.Duration
 	// Credentials serves the credential effects of rules. Nil
 	// refuses every request that needs one with 503.
 	Credentials Credentials
@@ -174,19 +170,6 @@ func headerList(h *extprocv3.HttpHeaders) []sigv4.Header {
 		out = append(out, sigv4.Header{Name: strings.ToLower(kv.GetKey()), Value: headerValue(kv)})
 	}
 	return out
-}
-
-// handle is handleHeaders for headers that each occur once, sorted by
-// name, with a body to follow.
-func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
-	var st headerStats
-	var list []sigv4.Header
-	for _, k := range slices.Sorted(maps.Keys(hdrs)) {
-		st.add(k, hdrs[k])
-		list = append(list, sigv4.Header{Name: k, Value: hdrs[k]})
-	}
-	resp, _ := s.handleHeaders(ctx, attrs, hdrs, st, list, false)
-	return resp
 }
 
 func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {

@@ -1,7 +1,6 @@
 package localca
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,15 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
-func mustRoot(t *testing.T, validity time.Duration, constrainTo string) *Root {
+func mustRoot(t *testing.T, validity time.Duration) *Root {
 	t.Helper()
-	r, err := NewRoot("test", KeyTypeECDSAP256, validity, constrainTo)
+	r, err := NewRoot("test", KeyTypeECDSAP256, validity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +77,7 @@ func verify(chain []*x509.Certificate, roots ...*x509.Certificate) error {
 // alone; the leaf alone, or the intermediate as a root, is not what
 // verifiers hold.
 func TestChainVerifiesAgainstRootOnly(t *testing.T) {
-	r := mustRoot(t, 24*time.Hour, "")
+	r := mustRoot(t, 24*time.Hour)
 	ca := mustIntermediate(t, r, time.Hour)
 	chain := mint(t, ca, leafTemplate(time.Now().Add(10*time.Minute), "a.example"))
 	if len(chain) != 2 || !chain[1].Equal(ca.Certificate) {
@@ -99,7 +94,7 @@ func TestChainVerifiesAgainstRootOnly(t *testing.T) {
 	if err := verify(chain[:1], r.Certificate); err == nil {
 		t.Fatal("a leaf without its intermediate verified")
 	}
-	other := mustRoot(t, 24*time.Hour, "")
+	other := mustRoot(t, 24*time.Hour)
 	if err := verify(chain, other.Certificate); err == nil {
 		t.Fatal("chain verified against another root")
 	}
@@ -108,7 +103,7 @@ func TestChainVerifiesAgainstRootOnly(t *testing.T) {
 // A leaf never outlives its intermediate: CreateCertificate refuses a
 // template past NotAfter.
 func TestLeafCappedAtIntermediate(t *testing.T) {
-	r := mustRoot(t, 24*time.Hour, "")
+	r := mustRoot(t, 24*time.Hour)
 	ca := mustIntermediate(t, r, 30*time.Minute)
 	if !ca.NotAfter().Equal(ca.Certificate.NotAfter) {
 		t.Fatalf("NotAfter %s, intermediate %s", ca.NotAfter(), ca.Certificate.NotAfter)
@@ -126,7 +121,7 @@ func TestLeafCappedAtIntermediate(t *testing.T) {
 // subject. Chains issued under either certificate verify against the other,
 // so publishing the renewed root breaks no live certificate.
 func TestRootRenewedWithSameKey(t *testing.T) {
-	old := mustRoot(t, 24*time.Hour, "")
+	old := mustRoot(t, 24*time.Hour)
 	before := mustIntermediate(t, old, time.Hour)
 	oldChain := mint(t, before, leafTemplate(time.Now().Add(10*time.Minute), "a.example"))
 
@@ -157,54 +152,14 @@ func TestRootRenewedWithSameKey(t *testing.T) {
 		t.Fatalf("intermediate with the renewed root: %v", err)
 	}
 	// A root with a new key is a different trust anchor.
-	rekeyed := mustRoot(t, 24*time.Hour, "")
+	rekeyed := mustRoot(t, 24*time.Hour)
 	if err := verify(oldChain, rekeyed.Certificate); err == nil {
 		t.Fatal("old chain verified against a re-keyed root")
 	}
 }
 
-func TestNameConstraints(t *testing.T) {
-	r := mustRoot(t, 24*time.Hour, "sandboxes.internal")
-	ca := mustIntermediate(t, r, time.Hour)
-	if !nameConstrainedTo(ca.Root, "sandboxes.internal") || nameConstrainedTo(ca.Root, "other.internal") {
-		t.Fatal("constraints not reported as set")
-	}
-	if !nameConstrainedTo(ca.Certificate, "sandboxes.internal") {
-		t.Fatal("the intermediate does not carry the root's constraints")
-	}
-	in := mint(t, ca, leafTemplate(time.Now().Add(10*time.Minute), "8080-a.ns.sandboxes.internal"))
-	if err := verify(in, r.Certificate); err != nil {
-		t.Fatalf("in-domain leaf: %v", err)
-	}
-	out := mint(t, ca, leafTemplate(time.Now().Add(10*time.Minute), "bank.example"))
-	if err := verify(out, r.Certificate); err == nil {
-		t.Fatal("an out-of-domain leaf verified")
-	}
-
-	// An intermediate issued from a Root that does not record the
-	// constraint carries none of its own.
-	unconstrainedInter := &Root{Certificate: r.Certificate, Key: r.Key}
-	ca2 := mustIntermediate(t, unconstrainedInter, time.Hour)
-	if nameConstrainedTo(ca2.Certificate, "sandboxes.internal") {
-		t.Fatal("an unconstrained intermediate reported constrained")
-	}
-	plain := mustIntermediate(t, mustRoot(t, 24*time.Hour, ""), time.Hour)
-	if nameConstrainedTo(plain.Root, "sandboxes.internal") {
-		t.Fatal("an unconstrained CA reported constrained")
-	}
-	if err := CheckRoot(plain.Root, "sandboxes.internal", time.Now()); err == nil {
-		t.Fatal("CheckRoot accepted an unconstrained root")
-	}
-	if err := CheckRoot(r.Certificate, "sandboxes.internal", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckRoot(r.Certificate, "other.internal", time.Now()); err == nil {
-		t.Fatal("CheckRoot accepted a root constrained to another domain")
-	}
-}
-
 func TestParseRefuses(t *testing.T) {
-	r := mustRoot(t, 24*time.Hour, "")
+	r := mustRoot(t, 24*time.Hour)
 	ca := mustIntermediate(t, r, time.Hour)
 	crt, key, root, err := ca.PEM()
 	if err != nil {
@@ -216,7 +171,7 @@ func TestParseRefuses(t *testing.T) {
 	other := mustIntermediate(t, r, time.Hour)
 	_, otherKey, _, _ := other.PEM()
 	rootCrt, rootKey, _, _ := (&CA{Certificate: r.Certificate, Key: r.Key, Root: r.Certificate}).PEM()
-	stranger := mustRoot(t, 24*time.Hour, "")
+	stranger := mustRoot(t, 24*time.Hour)
 	leafOnly := mint(t, ca, leafTemplate(time.Now().Add(10*time.Minute), "a.example"))
 	for name, c := range map[string]struct {
 		crt, key, root []byte
@@ -254,7 +209,7 @@ func TestDirSource(t *testing.T) {
 	if err := d.Reload(); err == nil || d.Current() != nil {
 		t.Fatal("empty directory loaded")
 	}
-	r := mustRoot(t, 24*time.Hour, "")
+	r := mustRoot(t, 24*time.Hour)
 	first := mustIntermediate(t, r, time.Hour)
 	write(first, first)
 	if err := d.Reload(); err != nil || d.Current() == nil || !d.Current().Certificate.Equal(first.Certificate) {
@@ -277,7 +232,7 @@ func TestDirSource(t *testing.T) {
 // ParseChain skips an expired root in ca.crt when a valid renewed root with
 // the same key and subject follows it.
 func TestParseChainSkipsExpiredRootForRenewedRoot(t *testing.T) {
-	old := mustRoot(t, 2*time.Hour, "")
+	old := mustRoot(t, 2*time.Hour)
 	renewed, err := old.Renew(24 * time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -295,40 +250,5 @@ func TestParseChainSkipsExpiredRootForRenewedRoot(t *testing.T) {
 	}
 	if !gotRoot.Equal(renewed.Certificate) {
 		t.Fatal("ParseChain did not select the valid renewed root")
-	}
-}
-
-// SecretWatcher retries shortly after NotBefore when a newly issued
-// intermediate arrives with bounded clock skew rather than waiting for the
-// 10-minute informer resync.
-func TestSecretWatcherRetriesBoundedNotBeforeSkew(t *testing.T) {
-	r := mustRoot(t, 24*time.Hour, "")
-	inter := mustIntermediate(t, r, time.Hour)
-	crt, key, root, err := inter.PEM()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sec := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-ca", Namespace: "boxe-system", ResourceVersion: "1"},
-		Data:       map[string][]byte{corev1.TLSCertKey: crt, corev1.TLSPrivateKeyKey: key, corev1.ServiceAccountRootCAKey: root},
-	}
-	cs := fake.NewSimpleClientset(sec)
-	w := NewSecretWatcher(cs, "boxe-system", "test-ca")
-	// Simulate a node clock 50ms behind the intermediate's NotBefore at first.
-	start := time.Now()
-	w.now = func() time.Time {
-		return inter.Certificate.NotBefore.Add(-50 * time.Millisecond).Add(time.Since(start))
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go w.Run(ctx)
-
-	select {
-	case <-w.Changed():
-	case <-time.After(3 * time.Second):
-		t.Fatal("SecretWatcher did not load intermediate once NotBefore passed")
-	}
-	if got := w.Current(); got == nil || !got.Certificate.Equal(inter.Certificate) {
-		t.Fatalf("Current = %v, want loaded intermediate", got)
 	}
 }

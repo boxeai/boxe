@@ -50,7 +50,6 @@ const (
 
 // FrontendConfig configures boxe-extproc's :8443 front-end listener.
 type FrontendConfig struct {
-	ListenAddr string
 	// ServerTLS presents boxe-egress's component certificate (TLS 1.3 + ALPN h2,
 	// no client certificate required because Sandboxes authenticate via bearer
 	// tokens).
@@ -538,7 +537,7 @@ func (f *Frontend) emitConnectDeny(tunnelID string, r ConnectRequest, ref *Refus
 	if f.cfg.Events != nil {
 		ev := f.cfg.Events.newEvent(StageConnect, "deny", ref.Reason)
 		ev.TunnelID = tunnelID
-		ev.Peer, ev.Sandbox = ref.Peer, ref.Sandbox
+		ev.Sandbox = ref.Sandbox
 		ev.Destination = &EventDestination{Authority: guestName(r.Authority)}
 		if port, ok := parseAuthority(r.Authority); ok {
 			ev.Destination.Port = int(port)

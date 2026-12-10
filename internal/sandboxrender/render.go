@@ -130,11 +130,6 @@ type Settings struct {
 	EgressAddr string
 }
 
-// SettingsFrom takes the renderer's settings from the install's.
-func SettingsFrom(s installsettings.Settings) Settings {
-	return Settings{RuntimeClasses: s.RuntimeClasses(), TrustDomain: s.TrustDomain}
-}
-
 // Refusal is why a Sandbox gets no backend objects: a Claimed reason
 // and a message for people.
 type Refusal struct {
