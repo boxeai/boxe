@@ -305,6 +305,88 @@ func TestClassLabelGuard(t *testing.T) {
 	}
 }
 
+// TestClassOwnLabelGuard: on a Sandbox's pod, only agent-sandbox's
+// controller adds or changes a boxe.ai/ label a class may define: a policy
+// selects on them like on boxe.ai/class. Keeping or removing one passes, and
+// a pod that is no Sandbox's may carry them (the components' own do).
+func TestClassOwnLabelGuard(t *testing.T) {
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
+	ctx := context.Background()
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pods, as := podClients(cfg)
+	const (
+		agentSandboxSA = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
+		policy         = "ValidatingAdmissionPolicy 'boxe-class-label'"
+		tier           = "boxe.ai/tier"
+	)
+	sandboxPod := func(name string, labels map[string]string) *unstructured.Unstructured {
+		o := labelledPod(name, "", "")
+		o.SetLabels(labels)
+		o.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1alpha1", Kind: "Sandbox",
+			Name: name, UID: "11111111-2222-3333-4444-555555555555", Controller: ptr(true)}})
+		return o
+	}
+	// The pod agent-sandbox made for a Sandbox of a class with tier=basic.
+	// Created once both policies of the template are in effect: this one
+	// refuses alice's class label, boxe-sandbox-owner her owner reference.
+	var created *unstructured.Unstructured
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		_, errLabel := pods(as("alice")).Create(ctx, labelledPod("probe", "boxe.ai/class", "agent"), metav1.CreateOptions{DryRun: []string{"All"}})
+		_, errOwner := pods(as("alice")).Create(ctx, sandboxPod("probe", nil), metav1.CreateOptions{DryRun: []string{"All"}})
+		if errLabel != nil && strings.Contains(errLabel.Error(), policy) && errOwner != nil && strings.Contains(errOwner.Error(), "boxe-sandbox-owner") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("policies not in effect: %v; %v", errLabel, errOwner)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	created, err := pods(as(agentSandboxSA)).Create(ctx, sandboxPod("sbx", map[string]string{"boxe.ai/class": "agent", tier: "basic", "app": "x"}), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("agent-sandbox creating a Sandbox pod with class labels: %v", err)
+	}
+	upd := metav1.UpdateOptions{DryRun: []string{"All"}}
+	with := func(mutate func(map[string]string)) *unstructured.Unstructured {
+		o := created.DeepCopy()
+		l := o.GetLabels()
+		mutate(l)
+		o.SetLabels(l)
+		return o
+	}
+	for _, tc := range []struct {
+		desc   string
+		who    dynamic.Interface
+		obj    *unstructured.Unstructured
+		allows bool
+	}{
+		{"alice changes a class label", as("alice"), with(func(l map[string]string) { l[tier] = "privileged" }), false},
+		{"alice adds a class label", as("alice"), with(func(l map[string]string) { l["boxe.ai/team"] = "payments" }), false},
+		{"a cluster admin changes a class label", admin, with(func(l map[string]string) { l[tier] = "privileged" }), false},
+		{"boxe-controller changes a class label", as(controllerSA), with(func(l map[string]string) { l[tier] = "privileged" }), false},
+		{"agent-sandbox changes a class label", as(agentSandboxSA), with(func(l map[string]string) { l[tier] = "privileged" }), true},
+		{"alice keeps the class labels and changes another", as("alice"), with(func(l map[string]string) { l["app"] = "y" }), true},
+		{"alice removes a class label", as("alice"), with(func(l map[string]string) { delete(l, tier) }), true},
+	} {
+		_, err := pods(tc.who).Update(ctx, tc.obj, upd)
+		switch {
+		case tc.allows && err != nil:
+			t.Errorf("%s: refused: %v", tc.desc, err)
+		case !tc.allows && (err == nil || !strings.Contains(err.Error(), policy) || !strings.Contains(err.Error(), "is a class label")):
+			t.Errorf("%s: %v, want refused by boxe-class-label", tc.desc, err)
+		}
+	}
+	// A pod that is no Sandbox's: its boxe.ai/ labels select nothing.
+	if _, err := pods(as("alice")).Create(ctx, labelledPod("plain", tier, "privileged"), metav1.CreateOptions{DryRun: []string{"All"}}); err != nil {
+		t.Errorf("a pod of no Sandbox with a boxe.ai/ label: %v", err)
+	}
+}
+
 // TestSandboxLabelGuard: nobody puts boxe.ai/sandbox on a pod, not even
 // agent-sandbox's controller; the binding derives it. An update that keeps
 // it is not checked.

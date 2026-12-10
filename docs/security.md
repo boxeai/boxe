@@ -22,7 +22,7 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 5. **Credentials stay out of the Guest:** Secrets live only in Credential Providers and `boxe-egress` memory, injected only on route-allowed requests carrying the target header (`TRACE`/`CONNECT` excluded), with `k8s` grants default-deny and `aws` roles scoped to Sandbox SPIFFE IDs.
 6. **Destination integrity:** `boxe-egress` dials the policed hostname directly (never the Guest's IP), enforces `Host == SNI`, denies ambiguous paths (`..`, encoded `/`), and pins Credential Providers by `boxe-system` service account SPIFFE ID.
 7. **Inbound isolation:** No pod-to-pod or inbound network path reaches Sandbox pods (`boxe-fence` denies all ingress; conntrack allows only replies). Interactive access goes through Kubernetes `pods/exec` under RBAC.
-8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.ai/class`, class `labels`) and derived `boxe.ai/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`.
+8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.ai/class`, class `labels`) and derived `boxe.ai/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`, and nobody but the agent-sandbox controller can add or change a `boxe.ai/` label on a Sandbox pod.
 9. **Fail closed:** Unknown/stale API views, policies with fields the component does not know, or unreachable ext_procs/providers all deny.
 
 ## Threats, mitigations, and tests
@@ -44,7 +44,7 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Tamper with policy | Token audience is `boxe-egress` only; API unreachable | `TestThreatMatrix/tamper-with-policy` |
 | Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
 | Act from unclaimed warm VM | Unclaimed VMs fail `boxe-egress` and `boxe-identity` binding checks | `TestEgressGateway`, `TestSandboxToken/unclaimed warm-pool Sandbox` |
-| Forge `boxe.ai/class` or `boxe.ai/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxLabel` |
+| Forge `boxe.ai/class`, a class's own label, or `boxe.ai/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxClass/nonroot`, `TestSandboxLabel` |
 | Exceed Guest security level or touch host devices | Fixed renderer securityContext; sandbox-node `privileged_without_host_devices = true` prerequisite | `TestSandboxClass/nonroot`, `nonroot-uid`, `root`, `privileged-docker` |
 
 Fail-closed component outage and API-partition behaviour is proven in `TestFailureModes`.

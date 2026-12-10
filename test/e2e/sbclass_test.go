@@ -232,6 +232,13 @@ spec: {containers: [{name: main, image: x}]}
 		if got != "kata-qemu false sc-nonroot sc-e2e" {
 			t.Errorf("pod %q", got)
 		}
+		// The class's own labels on the running pod are boxe's too: a
+		// cluster admin can neither change one nor add one (a policy
+		// selecting another profile would then select this Sandbox).
+		for _, label := range []string{`boxe.ai/profile=other`, `boxe.ai/team=payments`} {
+			out, err := scAs("", "", "label", "pod", pod, label, "--overwrite", "--dry-run=server")
+			crRefused(t, "boxe-class-label", out, err)
+		}
 		if out, _ := scExec(pod, "sh", "-c", "ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1; test -s \"$SSL_CERT_FILE\" && echo trust-ok"); !strings.Contains(out, "trust-ok") || strings.Contains(out, "token") {
 			t.Errorf("token or trust: %s", out)
 		}
