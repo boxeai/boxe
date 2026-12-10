@@ -57,7 +57,7 @@ Key safety guarantees:
 
 ## Sandbox Tokens for OIDC relying parties
 
-To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused — see [`internal-oidc-api.yaml`](../../examples/egress-policies/internal-oidc-api.yaml)):
+Requires the optional `boxe-identity` add-on (`addons.identity.enabled: true` in Helm values, or enabled automatically when `aws.boxe.ai` is in `settings.credentialProviders`). To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused — see [`internal-oidc-api.yaml`](../../examples/egress-policies/internal-oidc-api.yaml)):
 
 ```yaml
 effects:
@@ -75,7 +75,7 @@ The Guest's AWS SDK signs requests using Placeholder env vars set on the class/S
 
 ### IAM role per namespace (`aws.boxe.ai`)
 
-`boxe-credprovider-aws` exchanges a Sandbox Token (`aud: sts.amazonaws.com`) via `AssumeRoleWithWebIdentity` with the Sandbox name as session name (no k8s namespace policy needed — the IAM trust policy decides). Complete manifests live in [`examples/aws/`](../../examples/aws/):
+`aws.boxe.ai` is an opt-in add-on: include `aws.boxe.ai` in `settings.credentialProviders` in your Helm values to deploy `boxe-credprovider-aws` and `boxe-identity`. `boxe-credprovider-aws` exchanges a Sandbox Token (`aud: sts.amazonaws.com`) via `AssumeRoleWithWebIdentity` with the Sandbox name as session name (no k8s namespace policy needed — the IAM trust policy decides). Complete manifests live in [`examples/aws/`](../../examples/aws/):
 
 1. **Register boxe's token issuer as an IAM OIDC provider** (`--client-id-list sts.amazonaws.com`). Note: real AWS STS requires the issuer URL to be publicly reachable over HTTPS; currently tested against the in-cluster Floci simulator.
 2. **Create a role** whose trust policy checks both `aud: sts.amazonaws.com` and `sub` (e.g. `StringLike: spiffe://boxe.local/ns/research/sandbox/*`), and grant least-privilege IAM permissions (remember EgressPolicy routes ignore query strings like S3 `?acl`).
@@ -101,7 +101,7 @@ For S3-compatible stores or simulators, use a `k8s.boxe.ai/<namespace>/<secret>`
         endpoint: {region: us-east-1, service: s3}
 ```
 
-For STS caching, IAM setup flags, and gateway body-handling limits (`--sigv4-body-limit`, unsupported signing modes), see [`aws.boxe.ai`](../reference/credential-providers.md#awsboxedev) and [SigV4 at the gateway](../reference/credential-providers.md#sigv4-at-the-gateway).
+For STS caching, IAM setup flags, and gateway body-handling limits (`--sigv4-body-limit`, unsupported signing modes), see [`aws.boxe.ai`](../reference/credential-providers.md#awsboxeai) and [SigV4 at the gateway](../reference/credential-providers.md#sigv4-at-the-gateway).
 
 ## Add a custom Credential Provider
 

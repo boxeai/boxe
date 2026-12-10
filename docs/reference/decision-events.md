@@ -24,7 +24,7 @@ Example (`request` allow with injected credential):
  "component":"egress-gateway","instance":"boxe-egress-7c9d5b6f4-x2k4p",
  "stage":"request","decision":"allow","reason":"rule_matched","mode":"Enforce",
  "sandbox":{"spiffe_id":"spiffe://boxe.local/ns/research/sandbox/agent-1","namespace":"research","name":"agent-1",
-            "sandbox_name":"agent-1","sandbox_uid":"...","pod_uid":"...","claim_uid":"..."},
+            "sandbox_name":"agent-1","sandbox_uid":"...","pod_uid":"..."},
  "verdict":"Inspect","policy":{"namespace":"research","name":"model-api"},
  "rule":{"index":0,"type":"https","host":"api.anthropic.com"},
  "tunnel_id":"...","request_id":"...",
@@ -40,7 +40,7 @@ Keys are `snake_case`; empty fields are omitted. Untrusted strings (`destination
 | Group | Fields |
 |---|---|
 | Core (always) | `time` (RFC 3339 UTC ms), `level` (`INFO`), `msg` (`boxe.decision`), `schema` (`1`), `component`, `instance`, `stage`, `decision` (`allow`/`deny`), `reason`, `mode` (`Enforce`/`Audit`), `would_deny` (`true` on Audit would-deny requests) |
-| Identity | `sandbox.{spiffe_id,namespace,name,sandbox_name,sandbox_uid,pod_uid,claim_uid}` (omitted on unauthenticated `connect` refusals) |
+| Identity | `sandbox.{spiffe_id,namespace,name,sandbox_name,sandbox_uid,pod_uid}` (omitted on unauthenticated `connect` refusals) |
 | Policy / rule | `verdict` (`Inspect`/`Passthrough`/`Deny`), `policy.{namespace,name,rejected}`, `rule.{index,type,host}` |
 | Correlation | `tunnel_id`, `request_id` |
 | Destination / HTTP / DNS | `destination.{authority,host,port,sni,transport}`, `request.{method,path,path_truncated,query_present,upgrade}`, `dns.{qname,qtype,qclass,transport,rcode}` |
@@ -50,7 +50,7 @@ Keys are `snake_case`; empty fields are omitted. Untrusted strings (`destination
 
 ### `egress-gateway` (`connect`, `connection`, `request`)
 
-- **`connect`:** `connect_accepted` (allow); denies: `connect_malformed` (400), `token_invalid`, `source_ip_mismatch`, `runtime_class_not_allowed`, `sandbox_in_system_namespace`, `sandbox_not_found`, `pod_not_found`, `pod_uid_mismatch`, `pod_not_active`, `sandbox_not_claimed`, `binding_ambiguous`, `no_egress_policy` (403); `rate_limited` (429); `identity_state_unknown`, `policy_unknown`, `extproc_unavailable` (503).
+- **`connect`:** `connect_accepted` (allow); denies: `connect_malformed` (400), `token_invalid`, `source_ip_mismatch`, `runtime_class_not_allowed`, `sandbox_in_system_namespace`, `sandbox_not_found`, `pod_not_found`, `pod_uid_mismatch`, `pod_not_active`, `binding_ambiguous`, `no_egress_policy` (403); `rate_limited` (429); `identity_state_unknown`, `policy_unknown`, `extproc_unavailable` (503).
 - **`connection` (TLS):** `rule_matched` (allow); denies (connection closed): `not_covered`, `policy_rejected`, `sni_missing`, `protocol_unsupported`, `policy_unknown`.
 - **`request`:** `rule_matched` (allow); denies:
   - `403`: `request_malformed`, `policy_unknown`, `host_sni_mismatch`, `ssrf_blocked`, `not_covered`, `policy_rejected`, `route_not_matched` (or Audit `would_deny`), `path_not_canonical` (or Audit `would_deny`), `credential_refused`

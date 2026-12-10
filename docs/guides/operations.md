@@ -34,6 +34,7 @@ It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments,
    |---|---|---|
    | `no_egress_policy` | No `EgressPolicy` selects the Sandbox | Compare `boxectl sandbox get` labels vs. selectors |
    | `not_covered` / `name_not_covered` | Host/port/leg not matched (`NXDOMAIN` for DNS) | Policy `hosts`, `ports`, `http` vs `https` |
+   | `ssrf_blocked` (403) | Upstream host is loopback, link-local/IMDS, or unspecified | Policy target host (blocked even under `*`) |
    | `route_not_matched` / `path_not_canonical` | Method/path disallowed or ambiguous (`..`, `%2F`) | Rule `routes` |
    | `policy_rejected` | Conflicting or invalid policies | `kubectl get egresspolicies` `Accepted` condition |
    | `policy_unknown` | Stale API view or unreadable policy cache | [Gateway stale](#runbook-gateway-api-stale) |

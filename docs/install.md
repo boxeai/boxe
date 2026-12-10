@@ -98,7 +98,7 @@ helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, the one-time token-key init Job, and all boxe workloads.
+The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, and the core boxe workloads (`boxe-controller`, `boxe-egress`, `boxe-credprovider-k8s`), plus the one-time token-key init Job, `boxe-identity`, and `boxe-credprovider-aws` when those add-ons are enabled.
 
 **Upgrading CRDs:** Helm does not upgrade `crds/`, so apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 

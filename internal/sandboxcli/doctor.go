@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/discovery"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credentialuri"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
@@ -41,13 +42,17 @@ const (
 	publicRootsSigner       = "boxe.ai/public-roots"
 )
 
-// components are the Deployments the chart installs in boxe-system. It
-// installs all of them unconditionally, so a missing one is a failure.
-var components = []string{
+// coreComponents are the Deployments every boxe install creates in
+// boxe-system. optionalComponents are deployed only when enabled (or already
+// present in the namespace).
+var coreComponents = []string{
 	"boxe-controller",
 	"boxe-egress",
-	"boxe-identity",
 	"boxe-credprovider-k8s",
+}
+
+var optionalComponents = []string{
+	"boxe-identity",
 	"boxe-credprovider-aws",
 }
 
@@ -153,11 +158,15 @@ func runDoctor(args []string, env Env) (healthy bool, err error) {
 // diagnose makes every check, the install's first and then the
 // namespace's. It only reads.
 func diagnose(ctx context.Context, c *Clients, ns string) Diagnosis {
-	settings, runtimeClasses := checkInstallSettings(ctx, c)
+	settings, cfg := checkInstallSettings(ctx, c)
+	var runtimeClasses []string
+	if cfg != nil {
+		runtimeClasses = cfg.RuntimeClasses()
+	}
 	d := Diagnosis{Namespace: ns, OK: true, Checks: []Check{
 		checkAPI(ctx, c),
 		settings,
-		checkComponents(ctx, c),
+		checkComponents(ctx, c, cfg),
 		checkRuntimeClasses(ctx, c, runtimeClasses),
 		checkSandboxNodes(ctx, c),
 		checkTrustBundles(ctx, c),
@@ -199,9 +208,9 @@ func checkAPI(ctx context.Context, c *Clients) Check {
 }
 
 // checkInstallSettings reads boxe-system/boxe-install as the components do,
-// and returns the RuntimeClasses it names for checkRuntimeClasses; none when
-// the settings are not known.
-func checkInstallSettings(ctx context.Context, c *Clients) (Check, []string) {
+// returning the parsed settings for downstream checks (nil when absent or
+// invalid).
+func checkInstallSettings(ctx context.Context, c *Clients) (Check, *installsettings.Settings) {
 	const name = "install-settings"
 	const fix = "install the chart, which writes it from settings.*: helm upgrade --install boxe ... (docs/install.md)"
 	ref := installsettings.Namespace + "/" + installsettings.Name
@@ -217,22 +226,47 @@ func checkInstallSettings(ctx context.Context, c *Clients) (Check, []string) {
 		return failed(name, err.Error(),
 			"correct settings.* and upgrade the release (docs/reference/install-settings.md)"), nil
 	}
-	return passed(name, fmt.Sprintf("trust domain %s, sandboxRuntimeClasses %s", s.TrustDomain, s.SandboxRuntimeClasses)), s.RuntimeClasses()
+	return passed(name, fmt.Sprintf("trust domain %s, sandboxRuntimeClasses %s", s.TrustDomain, s.SandboxRuntimeClasses)), &s
 }
 
-// checkComponents holds each of boxe's Deployments to its own replica
-// count. A Deployment scaled to zero serves nothing, so it fails too.
-func checkComponents(ctx context.Context, c *Clients) Check {
+// expectedComponents picks the Deployments expected in boxe-system: always the
+// core set, plus aws/identity when aws.boxe.ai is registered in settings, plus
+// any optional add-on Deployment already installed (such as standalone
+// boxe-identity under addons.identity.enabled=true).
+func expectedComponents(cfg *installsettings.Settings, present []appsv1.Deployment) []string {
+	want := append([]string(nil), coreComponents...)
+	if cfg != nil && cfg.CredentialProviders != "" {
+		if regs, err := installsettings.ParseCredentialProviders(cfg.CredentialProviders, cfg.TrustDomain); err == nil {
+			for _, r := range regs {
+				if r.Name == credentialuri.ProviderAWS {
+					want = append(want, "boxe-identity", "boxe-credprovider-aws")
+					break
+				}
+			}
+		}
+	}
+	for _, opt := range optionalComponents {
+		if !slices.Contains(want, opt) && slices.ContainsFunc(present, func(d appsv1.Deployment) bool { return d.Name == opt }) {
+			want = append(want, opt)
+		}
+	}
+	return want
+}
+
+// checkComponents holds each expected boxe Deployment to its own replica count.
+// A Deployment scaled to zero serves nothing, so it fails too.
+func checkComponents(ctx context.Context, c *Clients, cfg *installsettings.Settings) Check {
 	const name = "components"
 	l, err := c.Kube.AppsV1().Deployments(installsettings.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return unreadable(name, "list deployments.apps in "+installsettings.Namespace, err)
 	}
+	want := expectedComponents(cfg, l.Items)
 	var missing, short []string
-	for _, want := range components {
-		i := slices.IndexFunc(l.Items, func(d appsv1.Deployment) bool { return d.Name == want })
+	for _, name := range want {
+		i := slices.IndexFunc(l.Items, func(d appsv1.Deployment) bool { return d.Name == name })
 		if i < 0 {
-			missing = append(missing, want)
+			missing = append(missing, name)
 			continue
 		}
 		desired := int32(1)
@@ -240,18 +274,18 @@ func checkComponents(ctx context.Context, c *Clients) Check {
 			desired = *r
 		}
 		if available := l.Items[i].Status.AvailableReplicas; desired == 0 || available < desired {
-			short = append(short, fmt.Sprintf("%s has %d of %d replicas available", want, available, desired))
+			short = append(short, fmt.Sprintf("%s has %d of %d replicas available", name, available, desired))
 		}
 	}
 	if len(missing)+len(short) == 0 {
-		return passed(name, fmt.Sprintf("%d of %d Deployments available", len(components), len(components)))
+		return passed(name, fmt.Sprintf("%d of %d Deployments available", len(want), len(want)))
 	}
 	var problems []string
 	if len(missing) > 0 {
 		problems = append(problems, strings.Join(missing, ", ")+" not installed")
 	}
 	problems = append(problems, short...)
-	finding := fmt.Sprintf("%d of %d Deployments available: %s", len(components)-len(missing)-len(short), len(components), strings.Join(problems, "; "))
+	finding := fmt.Sprintf("%d of %d Deployments available: %s", len(want)-len(missing)-len(short), len(want), strings.Join(problems, "; "))
 	if len(missing) > 0 {
 		return failed(name, finding, "install or upgrade the release: helm upgrade --install boxe ... (docs/install.md)")
 	}

@@ -91,7 +91,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 | Target | Purpose |
 |---|---|
-| `make check` | Single local entry point: `test`, `policy-test`, `build`, `lint`, `verify` (no cluster needed). |
+| `make check` | Single local entry point: `test`, `policy-test`, `threat-mutations`, `build`, `lint`, `verify` (no cluster needed). |
 | `make build` | Build all `cmd/` binaries for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
 | `make test` | `make render`, `make chart-test`, and `go test ./...` (unit, envtest, example policies). |
 | `make render` | Render chart with `deploy/kind/boxe-values.yaml` into `bin/chart/boxe/templates/` (read by Go install-consistency tests). |

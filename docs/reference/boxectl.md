@@ -146,7 +146,7 @@ Checks the install and one namespace (`-n`/`--namespace`, default the context's)
 |---|---|
 | `api` | `sandboxes`, `sandboxclasses`, and `egresspolicies` are served in `boxe.ai/v1alpha1`. |
 | `install-settings` | ConfigMap `boxe-system/boxe-install` exists and validates (reports `trustDomain` and `sandboxRuntimeClasses`). |
-| `components` | Deployments `boxe-controller`, `boxe-egress`, `boxe-identity`, `boxe-credprovider-k8s`, and `boxe-credprovider-aws` have every replica available. |
+| `components` | Core Deployments `boxe-controller`, `boxe-egress`, and `boxe-credprovider-k8s` — plus optional `boxe-identity` and `boxe-credprovider-aws` when enabled or installed — have every replica available. |
 | `runtime-classes` | Every `RuntimeClass` in `sandboxRuntimeClasses` exists. |
 | `sandbox-nodes` | A node labelled `boxe.ai/sandbox-node=true` is Ready and carries taint `boxe.ai/sandbox-node:NoSchedule` (`warn` when another labelled node lacks the taint). |
 | `trust-bundles` | `ClusterTrustBundle`s `boxe.ai:component-identity:primary`, `boxe.ai:egress-mitm:primary`, and `boxe.ai:guest-trust:primary` exist, with at least one of signer `boxe.ai/public-roots`. |
