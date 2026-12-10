@@ -176,6 +176,7 @@ spec:
         - --cert=/var/run/boxe-certs/tls.crt
         - --key=/var/run/boxe-certs/tls.key
         - --trust-bundle=/var/run/boxe-certs/ca.pem
+        - --guest-trust-bundle=/var/run/boxe-guest-trust/ca-bundle.pem
         - --egress-token=/var/run/secrets/boxe-egress/token
         resources:
           requests: {cpu: 100m, memory: 128Mi}
@@ -198,6 +199,9 @@ spec:
         volumeMounts:
         - name: runner-id
           mountPath: /var/run/boxe-certs
+          readOnly: true
+        - name: guest-trust
+          mountPath: /var/run/boxe-guest-trust
           readOnly: true
         - name: egress-token
           mountPath: /var/run/secrets/boxe-egress
@@ -229,6 +233,13 @@ spec:
               signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
+      - name: guest-trust
+        projected:
+          sources:
+          - clusterTrustBundle:
+              signerName: boxe.ai/guest-trust
+              labelSelector: {}
+              path: ca-bundle.pem
       - name: egress-token
         projected:
           sources:

@@ -72,7 +72,8 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	certFile := fs.String("cert", "/var/run/boxe-certs/tls.crt", "boxe-runner component TLS certificate")
 	keyFile := fs.String("key", "/var/run/boxe-certs/tls.key", "boxe-runner component TLS private key")
-	trustBundle := fs.String("trust-bundle", "/var/run/boxe-certs/ca.crt", "component CA trust bundle")
+	trustBundle := fs.String("trust-bundle", "/var/run/boxe-certs/ca.pem", "component CA trust bundle")
+	guestTrustBundle := fs.String("guest-trust-bundle", "/var/run/boxe-guest-trust/ca-bundle.pem", "Guest trust bundle (public + MITM roots) injected into Firecracker Guests")
 	egressToken := fs.String("egress-token", "/var/run/secrets/boxe-egress/token", "projected node-bound SA token file (audience boxe-egress)")
 	if err := fs.Parse(args); err != nil {
 		return usageError(err.Error() + "\n")
@@ -113,6 +114,7 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 			EgressAddr:     *egressAddr,
 			EgressTLS:      egressTLS,
 			TokenPath:      *egressToken,
+			GuestTrustPath: *guestTrustBundle,
 			Kube:           kube,
 			Dynamic:        dyn,
 			Log:            log,

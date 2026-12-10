@@ -285,6 +285,12 @@ func (a *guestAgentServer) startWorkload(req guestproto.StartRequest) error {
 		if err := os.WriteFile(filepath.Join(trustDir, "ca-bundle.pem"), []byte(req.CABundlePEM), 0o644); err != nil {
 			return fmt.Errorf("write guest ca-bundle.pem: %w", err)
 		}
+		// Also sync standard system CA bundle path so tools that ignore SSL_CERT_FILE
+		// (e.g. BusyBox/Alpine wget) trust the MITM CA automatically.
+		sysCertsDir := filepath.Join(guestRootfsDir, "etc", "ssl", "certs")
+		if err := os.MkdirAll(sysCertsDir, 0o755); err == nil {
+			_ = os.WriteFile(filepath.Join(sysCertsDir, "ca-certificates.crt"), []byte(req.CABundlePEM), 0o644)
+		}
 	}
 
 	specBytes, err := buildOCISpec(req, guestRootfsDir)

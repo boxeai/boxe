@@ -10,8 +10,8 @@ IMAGE="${BOXE_IMAGE:-boxe/boxe:dev}"
 
 VM_UNAME="$(limactl shell "${NAME}" uname -m)"
 case "${VM_UNAME}" in
-  aarch64|arm64) ARCH="arm64"; FC_ARCH="aarch64"; KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.12/aarch64/vmlinux-6.1.128" ;;
-  x86_64|amd64)  ARCH="amd64"; FC_ARCH="x86_64";  KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.12/x86_64/vmlinux-6.1.128" ;;
+  aarch64|arm64) ARCH="arm64"; FC_ARCH="aarch64" ;;
+  x86_64|amd64)  ARCH="amd64"; FC_ARCH="x86_64" ;;
   *) echo "unsupported VM arch: ${VM_UNAME}" >&2; exit 1 ;;
 esac
 
@@ -24,10 +24,27 @@ mkdir -p "${ROOT}/bin/linux_${ARCH}"
 docker build --quiet --platform "linux/${ARCH}" -t "${IMAGE}" -f "${ROOT}/Dockerfile" "${ROOT}/bin/linux_${ARCH}" >/dev/null
 docker save "${IMAGE}" | limactl shell "${NAME}" sudo ctr -n k8s.io images import - >/dev/null
 
-echo "==> [2/4] Building/caching ${FC_ARCH} Guest kernel, builder-rootfs, and guest-rootfs"
-if [ ! -f "${CACHE}/vmlinux-${FC_ARCH}-6.1" ]; then
-  curl -fsSL "${KERNEL_URL}" -o "${CACHE}/vmlinux-${FC_ARCH}-6.1.tmp"
-  mv "${CACHE}/vmlinux-${FC_ARCH}-6.1.tmp" "${CACHE}/vmlinux-${FC_ARCH}-6.1"
+echo "==> [2/4] Building/caching ${FC_ARCH} Guest kernel (with nftables + Docker/kind), builder-rootfs, and guest-rootfs"
+KERNEL_OUT="${CACHE}/kernel-${FC_ARCH}-6.1"
+if [ ! -f "${KERNEL_OUT}" ] || [ "${BOXE_REBUILD_KERNEL:-0}" = "1" ]; then
+  docker run --rm --platform "linux/${ARCH}" \
+    -v "${ROOT}/hack/kind-fork-spike:/spike:ro" \
+    -v "${CACHE}:/out" \
+    -e SPIKE_WORKDIR=/tmp/kbuild \
+    -e "FORCE_REBUILD=${BOXE_REBUILD_KERNEL:-0}" \
+    ubuntu:24.04 bash -ec '
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -qq
+      apt-get install -y --no-install-recommends build-essential flex bison bc libssl-dev libelf-dev curl xz-utils ca-certificates cpio kmod >/dev/null
+      mkdir -p /tmp/kbuild/src
+      # Reuse cached tarball if present on host
+      if [ -f /out/linux-6.1.194.tar.xz ]; then
+        cp /out/linux-6.1.194.tar.xz /tmp/kbuild/src/
+      fi
+      /spike/build-kernel.sh
+      cp /tmp/kbuild/src/linux-6.1.194.tar.xz /out/linux-6.1.194.tar.xz 2>/dev/null || true
+      cp /tmp/kbuild/artifacts/kernel-*-6.1 /out/
+    '
 fi
 if [ ! -f "${CACHE}/builder-rootfs-${FC_ARCH}.tar.gz" ] || [ "${BOXE_REBUILD_GUEST:-0}" = "1" ]; then
   ARCH="${ARCH}" "${ROOT}/images/guest-base/build-builder.sh" "${CACHE}"
@@ -36,7 +53,7 @@ ARCH="${ARCH}" "${ROOT}/images/guest-base/build-guest-rootfs.sh" "${CACHE}"
 
 echo "==> [3/4] Staging Guest artifacts into ${NAME}:/var/lib/boxe-runner/guest/"
 limactl shell "${NAME}" sudo mkdir -p /var/lib/boxe-runner/guest
-limactl copy "${CACHE}/vmlinux-${FC_ARCH}-6.1" "${NAME}:/tmp/vmlinux.tmp"
+limactl copy "${KERNEL_OUT}" "${NAME}:/tmp/vmlinux.tmp"
 limactl copy "${CACHE}/builder-rootfs-${FC_ARCH}.tar.gz" "${NAME}:/tmp/builder-rootfs.tar.gz"
 limactl copy "${CACHE}/guest-rootfs-${FC_ARCH}.tar.gz" "${NAME}:/tmp/guest-rootfs.tar.gz"
 

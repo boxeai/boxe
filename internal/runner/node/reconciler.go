@@ -65,6 +65,7 @@ type Config struct {
 	EgressAddr     string
 	EgressTLS      *tls.Config
 	TokenPath      string
+	GuestTrustPath string
 	Kube           kubernetes.Interface
 	Dynamic        dynamic.Interface
 	Log            *slog.Logger
@@ -566,6 +567,15 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		return err
 	}
 
+	var caBundlePEM string
+	if r.cfg.GuestTrustPath != "" {
+		if b, berr := os.ReadFile(r.cfg.GuestTrustPath); berr == nil {
+			caBundlePEM = string(b)
+		} else {
+			r.cfg.Log.Warn("guest trust bundle unreadable", "path", r.cfg.GuestTrustPath, "err", berr)
+		}
+	}
+
 	startReq := guestproto.StartRequest{
 		Command:         mergeCommand(imgEntry.Meta, vmSpec.Command, vmSpec.Args),
 		Env:             mergeEnv(imgEntry.Meta.Env, vmSpec.Env),
@@ -577,6 +587,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		DiskMountPath:   vmSpec.DiskMountPath,
 		ReadyCommand:    vmSpec.ReadyCommand,
 		Hostname:        vmSpec.Hostname,
+		CABundlePEM:     caBundlePEM,
 	}
 	if err := sendGuestStart(ctx, spec.VsockHostPath(), startReq); err != nil {
 		return err
