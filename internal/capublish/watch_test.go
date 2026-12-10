@@ -54,7 +54,7 @@ func TestWatcherReconcilesEvents(t *testing.T) {
 		return w.Ready() != nil
 	})
 
-	comp, mitm := newRoot(t, ""), newRoot(t, "")
+	comp, mitm := newRoot(t), newRoot(t)
 	pub1 := publicBundle(t, "boxe.ai:public-roots:mozilla", 1)
 	if _, err := cs.CoreV1().Secrets(ns).Create(ctx, secret(t, "comp", intermediate(t, comp)), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestWatcherReconcilesEvents(t *testing.T) {
 	})
 
 	// Re-keying the MITM root updates both egress-mitm and GuestTrustBundle.
-	mitm2 := newRoot(t, "")
+	mitm2 := newRoot(t)
 	mitm2PEM := string(localca.RootPEM(mitm2.Certificate))
 	if _, err := cs.CoreV1().Secrets(ns).Update(ctx, secret(t, "mitm", intermediate(t, mitm2)), metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
