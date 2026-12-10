@@ -55,4 +55,6 @@ make cluster-up    # Lima VM with kind, Kata and agent-sandbox
 make gate          # build, push, deploy and run the end-to-end suites
 ```
 
-Some parts are forked from [Agent Substrate](https://github.com/agent-substrate/substrate); [NOTICE](NOTICE) lists them.
+## License
+
+boxe is licensed under the [Apache License 2.0](LICENSE). Some parts are forked from [Agent Substrate](https://github.com/agent-substrate/substrate) and [ate-gress](https://github.com/ate-tooling/ate-gress); [NOTICE](NOTICE) lists them.

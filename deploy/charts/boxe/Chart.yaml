@@ -9,3 +9,5 @@ appVersion: dev
 kubeVersion: ">=1.37.0-0"
 home: https://github.com/boxeai/boxe
 sources: [https://github.com/boxeai/boxe]
+annotations:
+  artifacthub.io/license: Apache-2.0
