@@ -25,4 +25,4 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 
 ## Identity
 
-- **Sandbox Token**: Short-lived signed RS256 JWT minted by `boxe-identity` for the Egress Gateway or AWS provider to present on a Sandbox's behalf. Never present in the Guest. *(Avoid: actor JWT, JWT-SVID)*
+- **Sandbox Token**: Short-lived signed RS256 JWT minted by `boxe-identity` for the Egress Gateway or Credential Providers to present on a Sandbox's behalf. Never present in the Guest. *(Avoid: actor JWT, JWT-SVID)*

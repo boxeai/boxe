@@ -91,7 +91,7 @@
               <div class="bx-ring-diagram__node">
                 <span class="bx-ring-diagram__k">GATEWAY</span>
                 <strong>EgressPolicy + Secrets</strong>
-                <span>host/method/path · SigV4</span>
+                <span>DNS · host/method/path</span>
               </div>
             </div>
           </div>
@@ -125,7 +125,7 @@
             </div>
             <div class="bx-ledger__row">
               <dt>Credentials</dt>
-              <dd>Only worthless <strong>Placeholders</strong> live in the Guest. Real API keys, IAM roles, and Sandbox Tokens never enter VM memory.</dd>
+              <dd>Only worthless <strong>Placeholders</strong> live in the Guest. Real API keys, tokens, and cloud credentials never enter VM memory.</dd>
             </div>
             <div class="bx-ledger__row">
               <dt>Network</dt>
@@ -150,7 +150,7 @@
             </div>
             <div class="bx-ledger__row">
               <dt>Injection</dt>
-              <dd>Egress Gateway fetches real secrets via <code>boxe-secret://</code> Credential Providers — injecting headers or re-signing AWS SigV4.</dd>
+              <dd>Egress Gateway fetches real credentials via <code>boxe-secret://</code> Credential Providers and injects them on route-allowed requests.</dd>
             </div>
             <div class="bx-ledger__row">
               <dt>Access</dt>

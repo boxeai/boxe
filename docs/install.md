@@ -132,9 +132,9 @@ See [`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) for al
 
 No `SandboxClass` ships by default. Create one and grant RBAC `use` to Team namespaces ([Sandboxes guide](guides/sandboxes.md), [`examples/sandbox-classes/`](../examples/sandbox-classes/)).
 
-### AWS
+### Configure credentials
 
-`boxe-credprovider-aws` calls `credproviderAws.stsEndpoint` (default `https://sts.amazonaws.com`). Real AWS STS requires the token issuer's OIDC discovery/JWKS URL to be publicly reachable over HTTPS (untested against real AWS; static keys in Kubernetes Secrets do not require this). See [Credentials](guides/credentials.md).
+No Kubernetes Secret is readable until a cluster admin grants namespace access in `boxe-system/boxe-credprovider-k8s-namespace-policy`. See [Credentials](guides/credentials.md) to configure grants, Sandbox Tokens, or optional AWS IAM roles (`aws.boxe.dev` calls `credproviderAws.stsEndpoint` and requires a publicly reachable HTTPS OIDC discovery/JWKS URL when calling real AWS STS).
 
 ## Verify the install
 

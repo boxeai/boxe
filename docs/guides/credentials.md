@@ -1,7 +1,7 @@
 ---
 title: Give a Sandbox credentials
 weight: 3
-description: Inject Kubernetes Secrets, AWS SigV4 role/static credentials, and Sandbox Tokens at the Egress Gateway without exposing them to the Guest.
+description: Inject Kubernetes Secrets, Sandbox Tokens, and AWS SigV4 credentials at the Egress Gateway without exposing them to the Guest.
 ---
 
 # Give a Sandbox credentials
@@ -55,6 +55,20 @@ Key safety guarantees:
 - Every failure fails closed (`403 credential_refused`, `500 credential_provider_unknown`, or `503 credential_unavailable`).
 - Restrict credential rules to narrow routes that never echo request headers back to the Guest.
 
+## Sandbox Tokens for OIDC relying parties
+
+To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused):
+
+```yaml
+effects:
+  replaceHeaders:
+  - header: Authorization
+    prefix: "Bearer "
+    sandboxJwt: {audiences: ["https://tools.example.com"], expirationSeconds: 900}
+```
+
+The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/component-identity`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry.
+
 ## AWS SigV4
 
 The Guest's AWS SDK signs requests using Placeholder env vars set on the class/Sandbox (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_STS_REGIONAL_ENDPOINTS=regional`, `AWS_EC2_METADATA_DISABLED=true`; boxe sets `AWS_CA_BUNDLE`). `boxe-egress` verifies the credential scope against the hostname, strips the Guest signature, and re-signs with real credentials.
@@ -74,8 +88,6 @@ The Guest's AWS SDK signs requests using Placeholder env vars set on the class/S
            credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"
    ```
 
-Role credentials are cached per `(Sandbox UID, role)` until 5 minutes before expiry (max 55 min staleness on trust-policy revocation with default 1 h sessions).
-
 ### Static keys & custom endpoints
 
 For S3-compatible stores or simulators, use a `k8s.boxe.dev/<namespace>/<secret>` URI (Secret holding `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`, never cached) and set `endpoint: {region, service}`:
@@ -89,21 +101,7 @@ For S3-compatible stores or simulators, use a `k8s.boxe.dev/<namespace>/<secret>
         endpoint: {region: us-east-1, service: s3}
 ```
 
-Body handling: requests with `x-amz-content-sha256` (`<hash>`, `UNSIGNED-PAYLOAD`, or `STREAMING-UNSIGNED-PAYLOAD-TRAILER`) stream; unsigned bodies buffer up to 1 MiB (`413 body_too_large` above). Presigned URLs, SigV4A, chunk-signed uploads, and raw `+` in queries return `400 sigv4_invalid`.
-
-## Sandbox Tokens for OIDC relying parties
-
-To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused):
-
-```yaml
-effects:
-  replaceHeaders:
-  - header: Authorization
-    prefix: "Bearer "
-    sandboxJwt: {audiences: ["https://tools.example.com"], expirationSeconds: 900}
-```
-
-The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/component-identity`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry.
+For STS caching, IAM setup flags, and gateway body-handling limits (`--sigv4-body-limit`, unsupported signing modes), see [`aws.boxe.dev`](../reference/credential-providers.md#awsboxedev) and [SigV4 at the gateway](../reference/credential-providers.md#sigv4-at-the-gateway).
 
 ## Add a custom Credential Provider
 

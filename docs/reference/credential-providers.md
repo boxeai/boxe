@@ -1,7 +1,7 @@
 ---
 title: Credential Providers
 weight: 6
-description: Credential URIs, credentialProviders registration, k8s.boxe.dev and aws.boxe.dev details, SigV4 re-signing, and the gRPC provider API.
+description: Credential URIs, credentialProviders registration, bundled providers (k8s.boxe.dev and aws.boxe.dev), and the gRPC provider API.
 ---
 
 # Credential Providers
