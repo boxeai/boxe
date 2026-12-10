@@ -29,16 +29,16 @@ var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 // added environment variables, and a size.
 // Nothing else: no labels, annotations, security or policy.
 type CreateRequest struct {
-	Namespace string            `json:"namespace"`
-	Name      string            `json:"name"`
+	Namespace    string            `json:"namespace"`
+	Name         string            `json:"name"`
 	Class        string            `json:"className"`
 	FromSnapshot string            `json:"fromSnapshot,omitempty"`
 	Image        string            `json:"image,omitempty"`
-	Command   []string          `json:"command,omitempty"`
-	Args      []string          `json:"args,omitempty"`
-	Env       []v1alpha1.EnvVar `json:"env,omitempty"`
-	CPU       string            `json:"cpu,omitempty"`
-	Memory    string            `json:"memory,omitempty"`
+	Command      []string          `json:"command,omitempty"`
+	Args         []string          `json:"args,omitempty"`
+	Env          []v1alpha1.EnvVar `json:"env,omitempty"`
+	CPU          string            `json:"cpu,omitempty"`
+	Memory       string            `json:"memory,omitempty"`
 }
 
 // Spec is the boxe Sandbox spec the request asks for.
