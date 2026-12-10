@@ -61,8 +61,8 @@ func apiResources(groupVersion string, names ...string) *metav1.APIResourceList 
 	return l
 }
 
-// healthyInstall is the standard world on a healthy install: boxe's and
-// agent-sandbox's APIs served, the install settings, every component
+// healthyInstall is the standard world on a healthy install with AWS add-ons
+// enabled: boxe's APIs served, the install settings, every component
 // available, the RuntimeClass, a sandbox node, the trust bundles, and
 // namespace research enabled and fenced. The user may use every class.
 func healthyInstall(t *testing.T) *world {
@@ -70,7 +70,11 @@ func healthyInstall(t *testing.T) *world {
 	o := standard(t)
 	o.kube = append(o.kube,
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: sysNS, Name: installsettings.Name},
-			Data: map[string]string{installsettings.KeyTrustDomain: testTD, installsettings.KeySandboxRuntimeClasses: "kata-qemu"}},
+			Data: map[string]string{
+				installsettings.KeyTrustDomain:           testTD,
+				installsettings.KeySandboxRuntimeClasses: "kata-qemu",
+				installsettings.KeyCredentialProviders:   `[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]`,
+			}},
 		&nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "kata-qemu"}, Handler: "kata-qemu"},
 		nodeObj(testNode),
 		bundleObj(bundleComponentIdentity, "boxe.ai/component-identity"),
@@ -79,7 +83,7 @@ func healthyInstall(t *testing.T) *world {
 		bundleObj(publicRoots, publicRootsSigner),
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testNS, Labels: map[string]string{labelEnabled: "true", sandboxbinding.LabelFenced: "true"}}},
 	)
-	for _, name := range components {
+	for _, name := range slices.Concat(coreComponents, optionalComponents) {
 		o.kube = append(o.kube, deploymentObj(name, 2, 2))
 	}
 	w := newWorld(t, o)
@@ -271,6 +275,29 @@ func TestDoctorChecks(t *testing.T) {
 			finding: "boxe-controller has 0 of 0 replicas available", fix: "kubectl -n boxe-system describe"},
 		{name: "components refused", check: "components", status: CheckUnknown,
 			arrange: forbidKube("list", "deployments"), finding: "cannot list deployments.apps in boxe-system: Forbidden"},
+		{name: "default 3-component install without add-ons", check: "components", status: CheckOK,
+			arrange: func(t *testing.T, w *world) {
+				setSettings(map[string]string{
+					installsettings.KeyTrustDomain:           testTD,
+					installsettings.KeySandboxRuntimeClasses: "kata-qemu",
+					installsettings.KeyCredentialProviders:   `[{"name":"k8s.boxe.ai"}]`,
+				})(t, w)
+				for _, opt := range optionalComponents {
+					must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, opt, metav1.DeleteOptions{}))
+				}
+			},
+			finding: "3 of 3 Deployments available"},
+		{name: "installed optional identity add-on unhealthy", check: "components", status: CheckFail,
+			arrange: func(t *testing.T, w *world) {
+				setSettings(map[string]string{
+					installsettings.KeyTrustDomain:           testTD,
+					installsettings.KeySandboxRuntimeClasses: "kata-qemu",
+					installsettings.KeyCredentialProviders:   `[{"name":"k8s.boxe.ai"}]`,
+				})(t, w)
+				must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, "boxe-credprovider-aws", metav1.DeleteOptions{}))
+				setDeployment("boxe-identity", 2, 0)(t, w)
+			},
+			finding: "3 of 4 Deployments available: boxe-identity has 0 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
 
 		{name: "runtime class missing", check: "runtime-classes", status: CheckFail,
 			arrange: setSettings(map[string]string{installsettings.KeyTrustDomain: testTD, installsettings.KeySandboxRuntimeClasses: "kata-qemu,kata-clh"}),
@@ -502,7 +529,7 @@ func TestDoctorNamesMatchInstall(t *testing.T) {
 		}
 	}
 	slices.Sort(inChart)
-	if want := slices.Sorted(slices.Values(components)); !slices.Equal(inChart, want) {
+	if want := slices.Sorted(slices.Values(slices.Concat(coreComponents, optionalComponents))); !slices.Equal(inChart, want) {
 		t.Errorf("the chart installs Deployments %v, doctor checks %v", inChart, want)
 	}
 }

@@ -28,6 +28,7 @@ Common operator-tunable flags (Envoy timeouts/buffers live in `deploy/charts/box
 | Freshness & API timing | `-stale-after`, `-heartbeat-interval`, `-heartbeat-timeout` (`boxe-egress`); `HTTP2_READ_IDLE_TIMEOUT_SECONDS`, `HTTP2_PING_TIMEOUT_SECONDS` (all API-watching components) | `timing.*`: `30s`, `10s`, `5s`; `30`, `15` | API freshness bounds ([gateway runbook](../guides/operations.md#runbook-gateway-api-stale)). Keep production defaults. |
 | `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file`, `--sts-duration`, `--refresh-before` | `credproviderAws.stsEndpoint` (`https://sts.amazonaws.com`), `1h`, `5m` | STS endpoint and caching ([all flags](./credential-providers.md#boxe-credprovider-aws-flags)). |
 | `boxe-controller` | `--resync` | `30s` | Policy status resync. |
+| Egress SSRF & add-ons | — | `egress.blockedCidrs: []`, `addons.identity.enabled: false` | Extra CIDRs blocked in `boxe-egress`'s `NetworkPolicy`; enable `boxe-identity` without `aws.boxe.ai`. |
 | Placement & images | `platform.*`, `image.*`, `envoy.image` | chart values | Control-plane placement (never on sandbox nodes) and the single `boxe` server image (`<registry>/boxe:<tag>`) + Envoy image. |
 
 ## Labels, annotations, and taints
