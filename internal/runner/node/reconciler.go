@@ -381,16 +381,24 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		return fmt.Errorf("ensure image %q: %w", vmSpec.Image, err)
 	}
 
-	fRes, err := fence.Setup(podUID)
+	fRes, err := fence.Setup(podUID, r.cfg.JailerUID, r.cfg.JailerGID)
 	if err != nil {
 		return fmt.Errorf("setup host fence: %w", err)
 	}
 	cleanupOnErr := true
+	startedUnit := false
 	var term *terminator.Terminator
+	guestDir := filepath.Join(r.cfg.DataDir, "guest")
+	spec := r.jailerSpec(podUID)
+	spec.NetNSPath = fRes.NetNSPath
 	defer func() {
 		if cleanupOnErr {
 			if term != nil {
 				term.Close()
+			}
+			if startedUnit {
+				_ = r.mgr.StopVMService(context.Background(), podUID)
+				_ = spec.CleanupChroot()
 			}
 			_ = fence.Cleanup(podUID)
 		}
@@ -401,9 +409,6 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		return fmt.Errorf("start egress terminator: %w", err)
 	}
 
-	guestDir := filepath.Join(r.cfg.DataDir, "guest")
-	spec := r.jailerSpec(podUID)
-	spec.NetNSPath = fRes.NetNSPath
 	jailerArgs, err := spec.Args()
 	if err != nil {
 		return err
@@ -439,6 +444,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		_ = spec.CleanupChroot()
 		return err
 	}
+	startedUnit = true
 
 	fc := firecracker.NewClient(spec.APISockHostPath())
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

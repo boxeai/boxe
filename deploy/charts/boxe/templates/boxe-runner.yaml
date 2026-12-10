@@ -96,6 +96,8 @@ spec:
             fieldRef:
               fieldPath: spec.nodeName
         securityContext:
+          runAsUser: 0
+          runAsGroup: 0
           privileged: true
         volumeMounts:
         - name: runner-id

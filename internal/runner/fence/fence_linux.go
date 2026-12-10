@@ -22,7 +22,7 @@ import (
 //   - ip_forward=0 and IPv6 disabled,
 //   - default-deny inet nftables table allowing ONLY ARP for the gateway pair,
 //     TCP 10.200.0.2 -> 10.200.0.1:8443, and UDP/TCP 10.200.0.2 -> 10.200.0.1:53.
-func Setup(vmID string) (Info, error) {
+func Setup(vmID string, uid, gid uint32) (Info, error) {
 	ns, err := NetNSName(vmID)
 	if err != nil {
 		return Info{}, err
@@ -66,7 +66,7 @@ func Setup(vmID string) (Info, error) {
 			errCh <- fmt.Errorf("bind-mount netns %s: %w", nsPath, merr)
 			return
 		}
-		mac, serr := configureCurrentNetNS()
+		mac, serr := configureCurrentNetNS(uid, gid)
 		if serr != nil {
 			errCh <- serr
 			return
@@ -101,7 +101,7 @@ func Cleanup(vmID string) error {
 	return nil
 }
 
-func configureCurrentNetNS() (string, error) {
+func configureCurrentNetNS(uid, gid uint32) (string, error) {
 	// Disable forwarding and IPv6 inside the VM's netns.
 	for path, val := range map[string]string{
 		"/proc/sys/net/ipv4/ip_forward":                "0",
@@ -121,6 +121,8 @@ func configureCurrentNetNS() (string, error) {
 		LinkAttrs: netlink.LinkAttrs{Name: TapName},
 		Mode:      netlink.TUNTAP_MODE_TAP,
 		Flags:     netlink.TUNTAP_NO_PI | netlink.TUNTAP_ONE_QUEUE,
+		Owner:     uid,
+		Group:     gid,
 	}
 	if err := netlink.LinkAdd(tap); err != nil {
 		return "", fmt.Errorf("add %s: %w", TapName, err)
