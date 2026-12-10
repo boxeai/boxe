@@ -80,14 +80,8 @@ type Frontend struct {
 	limiter  *frontendLimiter
 	h2Server *h2conn.Server
 
-	envoyMu    sync.Mutex
-	envoyConns []*http.ClientConn
-	envoyDial  *envoyDialCall
-}
-
-type envoyDialCall struct {
-	done chan struct{}
-	err  error
+	// envoyConns are the HTTP/2 connections to loopback Envoy.
+	envoyConns h2conn.Pool
 }
 
 // NewFrontend constructs a Frontend.
@@ -108,7 +102,7 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 		tlsCfg.MaxVersion = tls.VersionTLS13
 		tlsCfg.NextProtos = []string{h2conn.ALPN}
 	}
-	return &Frontend{
+	f := &Frontend{
 		cfg:      cfg,
 		envoyTLS: tlsCfg,
 		envoyH2: h2conn.NewClient(http.HTTP2Config{
@@ -116,7 +110,9 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 			PingTimeout:     15 * time.Second,
 		}),
 		limiter: newFrontendLimiter(maxConnsPerIP, maxConnsPerPod, maxStreamsPerPod, requestsPerSecPod, requestsBurstPod, dnsRequestsPerSecPod, dnsRequestsBurstPod),
-	}, nil
+	}
+	f.envoyConns.Dial = f.dialEnvoy
+	return f, nil
 }
 
 // Serve accepts TLS 1.3 + HTTP/2 connections on ln until ctx is cancelled.
@@ -131,7 +127,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 	})
 	defer func() {
 		f.h2Server.Close()
-		f.closeEnvoyConns()
+		f.envoyConns.Close()
 	}()
 
 	go func() {
@@ -294,7 +290,7 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		defer unreg()
 	}
 
-	cc, err := f.reserveEnvoyConn(streamCtx)
+	cc, err := f.envoyConns.Reserve(streamCtx)
 	if err != nil {
 		sbx := acc.Sandbox
 		ref = &Refusal{Status: http.StatusServiceUnavailable, Reason: ReasonExtprocUnavailable, Detail: err.Error(), Sandbox: &sbx}
@@ -413,67 +409,6 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 	// HTTP/2 sends END_STREAM without deadlocking on clients waiting for EOF
 	// before half-closing their write side.
 	_ = pw.Close()
-}
-
-func (f *Frontend) closeEnvoyConns() {
-	f.envoyMu.Lock()
-	conns := f.envoyConns
-	f.envoyConns = nil
-	f.envoyMu.Unlock()
-	for _, cc := range conns {
-		_ = cc.Close()
-	}
-}
-
-func (f *Frontend) reserveEnvoyConn(ctx context.Context) (*http.ClientConn, error) {
-	for range 3 {
-		f.envoyMu.Lock()
-		kept := f.envoyConns[:0]
-		var got *http.ClientConn
-		for _, cc := range f.envoyConns {
-			if cc.Err() != nil {
-				continue
-			}
-			kept = append(kept, cc)
-			if got == nil && cc.Reserve() == nil {
-				got = cc
-			}
-		}
-		f.envoyConns = kept
-		if got != nil {
-			f.envoyMu.Unlock()
-			return got, nil
-		}
-		if d := f.envoyDial; d != nil {
-			f.envoyMu.Unlock()
-			select {
-			case <-d.done:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if d.err != nil {
-				return nil, d.err
-			}
-			continue
-		}
-		d := &envoyDialCall{done: make(chan struct{})}
-		f.envoyDial = d
-		f.envoyMu.Unlock()
-
-		cc, err := f.dialEnvoy(ctx)
-		f.envoyMu.Lock()
-		f.envoyDial = nil
-		if err == nil {
-			f.envoyConns = append(f.envoyConns, cc)
-		}
-		d.err = err
-		close(d.done)
-		f.envoyMu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("no loopback Envoy connection with room for a stream")
 }
 
 func (f *Frontend) dialEnvoy(ctx context.Context) (*http.ClientConn, error) {
