@@ -237,9 +237,9 @@ weight: 10
 
 boxe runs each agent in its own Kata microVM on Kubernetes. The Guest has real
 root and can run Docker; it never holds a credential, and nothing it sends
-leaves the node except through a Tunnel to a gateway that knows which Sandbox
-it is. Start with the [overview](get-started/overview/), or try it on a local
-cluster with the [quickstart](get-started/quickstart/).
+leaves the node except through the Forwarder to a gateway that knows which
+Sandbox it is. Start with the [overview](get-started/overview/), or try it on a
+local cluster with the [quickstart](get-started/quickstart/).
 `
 	if err := writeFile(filepath.Join(outDir, "docs", "_index.md"), docsIndex); err != nil {
 		return err

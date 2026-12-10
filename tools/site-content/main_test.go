@@ -86,3 +86,11 @@ func TestGenerateRefusesUnpublishedDoc(t *testing.T) {
 		t.Fatalf("got %v, want an error naming docs/orphan.md", err)
 	}
 }
+
+// TestRepoDocsGenerate ensures every Markdown file under docs/ and GLOSSARY.md
+// maps cleanly onto the Hugo site with valid front matter and no unpublished orphans.
+func TestRepoDocsGenerate(t *testing.T) {
+	if err := generate("../..", filepath.Join(t.TempDir(), "content")); err != nil {
+		t.Fatalf("generating site content for repo docs: %v", err)
+	}
+}

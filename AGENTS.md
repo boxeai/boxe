@@ -8,29 +8,25 @@ Read before working:
 - `docs/dev/design-decisions.md`: lasting architectural choices and tradeoffs.
 - `docs/dev/roadmap.md`: open work and open questions.
 
-## Rules
+## Verification
+
+Run `make check` before finishing any change. It enforces unit/envtest/chart suites, `examples/` policy tests, `docs/` reference & site-content coverage, pure-package and `boxectl` dependency boundaries, `agent-sandbox` isolation, strict `EgressPolicy` decoding, `NOTICE` sync, `GLOSSARY.md` vocabulary, script guardrails, `golangci-lint`, `shellcheck`, `helm lint`, and generated-file/`go.mod` drift (`make verify`).
+
+## Rules (not auto-checked)
 
 - **Fail closed.** Any error, timeout, or unknown state in an enforcement path denies.
 - **Prove security claims from inside a Guest.** Confinement and credential properties are done when an e2e test in a Kata pod on kind proves both positive and negative cases.
 - **Real credentials stay out of the Guest and out of logs.** Log Credential URIs, never values.
 - **The architecture wins.** When implementation shows the design is wrong or unbuildable, stop and report it to the user before working around it.
-- **Examples are tested.** Every `EgressPolicy` under `examples/` has a `<name>.tests.yaml` beside it, and `make policy-test` must pass.
-- **Keep docs current, short, and non-redundant.**
-  - Update affected docs and `docs/dev/roadmap.md` in the same commit as code changes; describe current state only (no history, no package/decision IDs).
-  - One source of truth per fact: code, `.proto` files, CRD schemas, and `--help` hold field/wire minutiae; docs explain concepts, guarantees, and usage concisely.
-  - Keep prose scannable (short paragraphs/bullets, no walls of text) and avoid adding new doc files unless strictly necessary.
-  - Only lasting architectural choices belong in `docs/dev/design-decisions.md`; tactical choices go in commit messages.
+- **Keep docs current.** Update affected docs and `docs/dev/roadmap.md` in the same commit as code changes (current state only; only lasting architectural choices in `docs/dev/design-decisions.md`).
 
 ## Environment
 
-See `docs/dev/README.md` for full setup. Guardrails to always follow:
-
-- Use kind cluster `boxe` on Lima VM `boxe` (`make cluster-up`, `eval "$(hack/env.sh)"`, always pass `--context kind-boxe`). Leave Docker Desktop's default context and unrelated `substrate` cluster alone.
-- Hold the VM cluster lock for deploys/gates (`hack/cluster-lock.sh run <label> make gate`). Never run heavy gates on `boxe` and `boxe2` concurrently. Run `make gate` before merge; `make gate-full GATE_TIMING=production` on request or before release.
-- Push dev images through the VM's local registry with `hack/image-push.sh boxe/<name>:dev` (never `kind load`). Local images are arm64; releases build arm64 + amd64.
+- Use kind cluster `boxe` on Lima VM `boxe` (`eval "$(hack/env.sh)"`, always pass `--context kind-boxe`). Leave Docker Desktop's default context and unrelated `substrate` cluster alone.
+- Run cluster gates under the VM lock (`hack/cluster-lock.sh run <label> make gate`; enforced by `Makefile`). Never run heavy gates on `boxe` and `boxe2` concurrently. Run `make gate` before merge; `make gate-full GATE_TIMING=production` on request or before release.
 - Local Sandboxes use RuntimeClass `kata-qemu` and must set a memory limit.
 
-## Reference code on this machine
+## Reference code
 
-- `/Users/samuel/src/github.com/agent-substrate/substrate` (Apache-2.0): source for forked pieces; keep licence headers and record each fork in `NOTICE`.
-- `/Users/samuel/src/github.com/ate-tooling/ate-gress` (MIT): path matcher, policy engine, and `ategressctl`. Ask before modifying that repo.
+- `/Users/samuel/src/github.com/agent-substrate/substrate` (Apache-2.0): source for forked pieces (`NOTICE` sync is checked by `make check`).
+- `/Users/samuel/src/github.com/ate-tooling/ate-gress` (MIT): upstream for path matcher, policy engine, and `boxectl`. Ask before modifying that repo.
