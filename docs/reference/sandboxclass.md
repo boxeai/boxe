@@ -15,7 +15,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: coding-agent}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: ghcr.io/acme/coding-agent:1.4.2
     allowed: [ghcr.io/acme/coding-agent, ghcr.io/acme/agents/]
@@ -37,7 +36,6 @@ spec:
 |---|---|---|---|
 | `spec` | object | yes | Class specification. |
 | `status` | object | no | Written by `boxe-controller`. |
-| `spec.runtimeClassName` | string | yes | Must appear in `boxe-install`'s `sandboxRuntimeClasses` ([install settings](./install-settings.md)); DNS subdomain ≤253 chars. |
 | `spec.image`, `spec.image.default` | object / string | yes | Default image (1–512 chars, no whitespace); always allowed. |
 | `spec.image.allowed` | []string | default only | ≤32 unique entries: `["*"]`, exact repo without tag/digest, or prefix ending in `/` (literal string match, no normalisation). |
 | `spec.resources`, `spec.resources.default`, `spec.resources.default.cpu`, `spec.resources.default.memory` | object / quantity | yes | Default CPU and memory (>0; requests == limits). |
@@ -46,7 +44,7 @@ spec:
 | `spec.env` | list | none | ≤32 unique vars (cannot set boxe trust vars listed in [Sandbox](./sandbox.md#what-boxe-makes-from-a-sandbox); Sandboxes cannot override). |
 | `spec.env[].name`, `spec.env[].value` | string | yes / `""` | Name: 1–256 printable ASCII (no space/`=`); value: literal ≤8192 B. |
 | `spec.disk`, `spec.disk.mountPath`, `spec.disk.size` | object | none | One `emptyDir` volume. Path: absolute 2–256 chars, not `/` or under `/etc/boxe`, `/proc`, `/sys`, `/dev`; size >0. |
-| `spec.security`, `spec.security.level` | object / string | `NonRoot` | Guest privilege level: `NonRoot`, `Root`, or `Privileged` (requires sandbox-node `privileged_without_host_devices = true`). |
+| `spec.security`, `spec.security.level` | object / string | `NonRoot` | Guest privilege level inside the Firecracker microVM: `NonRoot`, `Root`, or `Privileged` (for nested `dockerd` / `kind`). The Kubernetes Anchor Pod itself stays strictly unprivileged at every level. |
 | `spec.security.addCapabilities` | []string | none | `Root` only; ≤41 unique Linux capability names without `CAP_` (`ALL` refused). |
 | `spec.security.runAsUser`, `spec.security.runAsGroup` | int | `1000` | `NonRoot` only; 1–2147483647 (`fsGroup` matches `runAsGroup`). |
 | `spec.readyCommand` | []string | none | Exec readiness probe (5 s period; ≤16 items, ≤1024 B each). |

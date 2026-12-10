@@ -66,7 +66,7 @@ spec:
 
 ## What boxe makes from a Sandbox
 
-`boxe-controller` reads the class once and creates a Kata Pod of the Sandbox's own name owned by the Sandbox, never adopting pre-existing Pods. Every rendered pod enforces the class's RuntimeClass, `automountServiceAccountToken: false`, native sidecar `boxe-forwarder` (with a projected `audience: boxe-egress` token and component CA trust bundle), main container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.ai/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
+`boxe-controller` reads the class once and creates a zero-privilege Anchor Pod of the Sandbox's own name owned by the Sandbox, never adopting pre-existing Pods. Every Anchor Pod runs strictly unprivileged (`runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `automountServiceAccountToken: false`, zero projected tokens, `exec`-only probes) and carries the resolved microVM specification in annotation `boxe.ai/vm-spec`. On the scheduled sandbox node, `boxe-runner` launches a jailed Firecracker microVM inside a host systemd transient service with a per-VM host `netns`/`nftables` fence and channel-bound mTLS terminator to `boxe-egress`.
 
 ## Who may create one
 
