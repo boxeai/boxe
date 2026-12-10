@@ -1,4 +1,4 @@
-# One S3 bucket, as a per-Team IAM role. The Guest's AWS SDK signs with
+# One S3 bucket, as a per-namespace IAM role. The Guest's AWS SDK signs with
 # Placeholder keys; the Egress Gateway strips that signature and re-signs as
 # the role named by boxe-secret://aws.boxe.dev/role/<role ARN>, with
 # credentials the AWS Credential Provider gets by AssumeRoleWithWebIdentity

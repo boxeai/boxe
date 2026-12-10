@@ -15,7 +15,7 @@ for n in $(kind get nodes --name boxe); do
 done
 # TestProviderPinning's second service account, which may read Secrets
 # cluster-wide: a killed run leaves it, and then more than the provider can
-# read Team Secrets.
+# read namespace Secrets.
 kubectl --context "$CTX" delete clusterrolebinding boxe-e2e-pin-provider --ignore-not-found >/dev/null
 kubectl --context "$CTX" -n boxe-system delete serviceaccount boxe-e2e-pin-provider --ignore-not-found >/dev/null
 left="$(kubectl --context "$CTX" get namespaces -o name | sed -n 's|^namespace/\(boxe-e2e-.*\)$|\1|p')"

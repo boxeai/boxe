@@ -21,7 +21,7 @@
 //     refusal is a plain gRPC status with no details;
 //   - a rotated Secret is served on the next call, with no provider restart;
 //   - of every service account in boxe-system, only the provider can read a
-//     Team Secret (boxe-credprovider-aws no longer can: static keys are this
+//     namespace Secret (boxe-credprovider-aws no longer can: static keys are this
 //     provider's), and only get, not list or watch; the gateway,
 //     which was just served the value through the provider, cannot read it.
 //
@@ -291,7 +291,7 @@ func TestCredentialProvider(t *testing.T) {
 		}
 	})
 
-	t.Run("only the provider can read Team Secrets", func(t *testing.T) {
+	t.Run("only the provider can read namespace Secrets", func(t *testing.T) {
 		sas := strings.Fields(cpKubectl(t, "-n", cpInstallNS, "get", "serviceaccounts", "-o", "jsonpath={.items[*].metadata.name}"))
 		if len(sas) < 3 {
 			t.Fatalf("service accounts in %s: %v", cpInstallNS, sas)
@@ -317,10 +317,10 @@ func TestCredentialProvider(t *testing.T) {
 		if can("boxe-egress", "get", cpNS) || can("boxe-egress", "get", cpInstallNS) {
 			t.Error("boxe-egress can read Secrets")
 		}
-		// The Team's own intruder service account cannot either.
+		// The namespace's own intruder service account cannot either.
 		out, _ := cpTry("kubectl", "--context", cpCtx, "auth", "can-i", "get", "secrets", "-n", cpNS, "--as=system:serviceaccount:"+cpNS+":intruder")
 		if strings.TrimSpace(out) == "yes" {
-			t.Error("a Team service account can read Secrets")
+			t.Error("a namespace service account can read Secrets")
 		}
 	})
 

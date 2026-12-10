@@ -134,7 +134,7 @@ func TestSandboxCPULimit(t *testing.T) {
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", clNS, "--ignore-not-found", "--wait=false")
 		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "cl-agent", "cl-priv", "--ignore-not-found")
 	})
-	e2eCreateTeamNS(t, clNS)
+	e2eCreateSandboxNS(t, clNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/cpulimit/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

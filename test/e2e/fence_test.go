@@ -4,12 +4,12 @@
 // from inside a hostile root Kata Guest.
 //
 // Proves:
-//   - boxe-controller writes NetworkPolicy boxe-fence into Team namespaces
-//     (boxe.dev/team=true) and marks them boxe.dev/fenced=true;
+//   - boxe-controller writes NetworkPolicy boxe-fence into sandbox namespaces
+//     (boxe.dev/enabled=true) and marks them boxe.dev/fenced=true;
 //   - admission refuses Sandbox pods in unfenced namespaces, refuses forging
 //     or removing boxe.dev/fenced on namespaces or pods, stamps
 //     boxe.dev/fenced=true at pod creation, and refuses NetworkPolicy and
-//     CiliumNetworkPolicy writes by Team members even with full RBAC;
+//     CiliumNetworkPolicy writes by namespace users even with full RBAC;
 //   - Cilium's fence alone holds:
 //   - the Guest reaches boxe-egress:8443 by pod IP and ClusterIP Service
 //     (proving socketLB.hostNamespaceOnly=true);
@@ -35,21 +35,21 @@ const (
 	fenceUnfenced = "boxe-e2e-fence-unfenced"
 )
 
-// e2eCreateTeamNS creates ns (idempotently), labels it boxe.dev/team=true,
+// e2eCreateSandboxNS creates ns (idempotently), labels it boxe.dev/enabled=true,
 // and waits until boxe-controller has written NetworkPolicy boxe-fence and
 // marked it boxe.dev/fenced=true.
-func e2eCreateTeamNS(t *testing.T, ns string) {
+func e2eCreateSandboxNS(t *testing.T, ns string) {
 	t.Helper()
 	_, _ = dlTry("create", "namespace", ns)
 	e2eFenceNS(t, ns)
 }
 
-// e2eFenceNS labels ns as a Team namespace (boxe.dev/team=true) and waits
+// e2eFenceNS labels ns as a sandbox namespace (boxe.dev/enabled=true) and waits
 // until boxe-controller has written NetworkPolicy boxe-fence and marked the
 // namespace boxe.dev/fenced=true.
 func e2eFenceNS(t *testing.T, ns string) {
 	t.Helper()
-	dlKubectl(t, "label", "namespace", ns, "boxe.dev/team=true", "--overwrite")
+	dlKubectl(t, "label", "namespace", ns, "boxe.dev/enabled=true", "--overwrite")
 	e2eWaitFenced(t, ns)
 }
 
@@ -118,7 +118,7 @@ spec:
 			t.Fatalf("Sandbox pod in unfenced namespace was not refused: err=%v out=%s", err, out)
 		}
 
-		// Create Team namespace and verify boxe-controller fences it.
+		// Create sandbox namespace and verify boxe-controller fences it.
 		dlKubectl(t, "create", "namespace", fenceNS)
 		e2eFenceNS(t, fenceNS)
 
@@ -127,7 +127,7 @@ spec:
 			t.Fatalf("removing boxe.dev/fenced from namespace was not refused: err=%v out=%s", err, out)
 		}
 
-		// A Team member with edit + every verb on NetworkPolicy and
+		// A namespace user with edit + every verb on NetworkPolicy and
 		// CiliumNetworkPolicy cannot open, change, or delete the fence.
 		dlKubectl(t, "-n", fenceNS, "create", "serviceaccount", "alice")
 		dlKubectl(t, "-n", fenceNS, "create", "rolebinding", "alice-edit", "--clusterrole=edit", "--serviceaccount="+fenceNS+":alice")

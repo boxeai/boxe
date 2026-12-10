@@ -145,10 +145,10 @@ func TestFenceAdmission(t *testing.T) {
 		t.Fatalf("admin created namespace with boxe.dev/fenced=true: %v", err)
 	}
 
-	// Create unfenced and team namespaces.
+	// Create unfenced and enabled namespaces.
 	for _, ns := range []*corev1.Namespace{
 		{ObjectMeta: metav1.ObjectMeta{Name: "unfenced"}},
-		{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelTeam: "true"}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelEnabled: "true"}}},
 	} {
 		if _, err := adminKube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create ns %s: %v", ns.Name, err)
@@ -211,17 +211,17 @@ func TestFenceAdmission(t *testing.T) {
 	if _, err := aliceDyn.Resource(cnpGVR).Namespace("team-a").Create(ctx, cnp, metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-netpol-writers") {
 		t.Fatalf("alice created CiliumNetworkPolicy in team-a: %v", err)
 	}
-	// Even if boxe.dev/team is removed by an admin, boxe.dev/fenced keeps the guard active.
-	if _, err := adminKube.CoreV1().Namespaces().Patch(ctx, "team-a", types.MergePatchType, []byte(`{"metadata":{"labels":{"boxe.dev/team":null}}}`), metav1.PatchOptions{}); err != nil {
-		t.Fatalf("admin removing boxe.dev/team: %v", err)
+	// Even if boxe.dev/enabled is removed by an admin, boxe.dev/fenced keeps the guard active.
+	if _, err := adminKube.CoreV1().Namespaces().Patch(ctx, "team-a", types.MergePatchType, []byte(`{"metadata":{"labels":{"boxe.dev/enabled":null}}}`), metav1.PatchOptions{}); err != nil {
+		t.Fatalf("admin removing boxe.dev/enabled: %v", err)
 	}
 	if _, err := aliceKube.NetworkingV1().NetworkPolicies("team-a").Create(ctx, allowAllNP, metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-netpol-writers") {
-		t.Fatalf("alice created NetworkPolicy after boxe.dev/team removed: %v", err)
+		t.Fatalf("alice created NetworkPolicy after boxe.dev/enabled removed: %v", err)
 	}
-	// Non-team namespace still allows NetworkPolicies.
+	// Unfenced namespace still allows NetworkPolicies.
 	allowAllNP.Namespace = "unfenced"
 	if _, err := aliceKube.NetworkingV1().NetworkPolicies("unfenced").Create(ctx, allowAllNP, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("NetworkPolicy refused in non-team namespace: %v", err)
+		t.Fatalf("NetworkPolicy refused in unfenced namespace: %v", err)
 	}
 
 	// 5. Sandbox pod in fenced team-a is stamped boxe.dev/fenced=true at CREATE,

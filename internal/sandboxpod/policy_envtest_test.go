@@ -611,7 +611,7 @@ func inNS(ns string) func(*corev1.Pod) { return func(p *corev1.Pod) { p.Namespac
 
 // TestSandboxPodPolicySystemNamespaces: kube-system and boxe-system are not
 // policed, even for a pod that breaks every rule, while the same pod
-// in a Team namespace is refused. boxe-node and boxe-identity refuse any
+// in a sandbox namespace is refused. boxe-node and boxe-identity refuse any
 // Sandbox pod in them (internal/nodeagent, internal/identity).
 func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 	apiServer(t)
@@ -727,5 +727,5 @@ func TestSandboxPodPolicySetting(t *testing.T) {
 		expect("no ConfigMap: even a runc Sandbox pod in "+ns+" admitted (boxe-node and boxe-identity refuse it)",
 			sandboxPod(inNS(ns), func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), "")
 	}
-	expect("no ConfigMap: a Sandbox pod in a Team namespace still refused", on("kata-qemu"), "no params found for policy binding with `Deny` parameterNotFoundAction")
+	expect("no ConfigMap: a Sandbox pod in a sandbox namespace still refused", on("kata-qemu"), "no params found for policy binding with `Deny` parameterNotFoundAction")
 }

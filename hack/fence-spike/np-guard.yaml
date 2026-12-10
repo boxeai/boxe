@@ -1,18 +1,18 @@
 # Nobody but the platform (here: kubernetes-admin; in boxe: boxe-controller) writes
-# network policy of any kind in Team namespaces, whatever RBAC grants.
+# network policy of any kind in sandbox namespaces, whatever RBAC grants.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: spike-netpol-writers}
 spec:
   failurePolicy: Fail
   matchConstraints:
-    namespaceSelector: {matchLabels: {boxe.dev/team: "true"}}
+    namespaceSelector: {matchLabels: {boxe.dev/enabled: "true"}}
     resourceRules:
     - {apiGroups: [networking.k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
     - {apiGroups: [cilium.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [ciliumnetworkpolicies]}
   validations:
   - expression: request.userInfo.username == "kubernetes-admin"
-    message: network policy in Team namespaces is managed by boxe only
+    message: network policy in sandbox namespaces is managed by boxe only
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

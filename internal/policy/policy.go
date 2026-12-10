@@ -291,9 +291,9 @@ func (c Conflict) String() string {
 		}
 		msg := fmt.Sprintf("%s:%d is named with different credentials: %s; give every rule naming it the same credential", c.Host, c.Port, strings.Join(parts, ", "))
 		if none {
-			// The usual cause: a team-wide policy without the credential
+			// The usual cause: a namespace-wide policy without the credential
 			// and a per-agent policy with it.
-			msg += ", for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression"
+			msg += ", for example by putting the credential on the namespace-wide rule too, or by excluding those Sandboxes from the namespace-wide policy's sandboxSelector with a NotIn expression"
 		}
 		return msg
 	}

@@ -4,7 +4,7 @@ metadata: {name: boxe-system}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: team-a, labels: {boxe.dev/team: "true"}}
+metadata: {name: team-a, labels: {boxe.dev/enabled: "true"}}
 ---
 # Stand-in Egress Gateway: listens on 8443 (allowed) and 8080 (should not be reachable).
 apiVersion: v1
@@ -17,7 +17,7 @@ spec:
     image: nicolaka/netshoot:v0.14
     command: [sh, -c, "socat -v TCP-LISTEN:8443,fork,reuseaddr SYSTEM:'echo gw-8443-ok' & socat TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'echo gw-8080-REACHED' & wait"]
 ---
-# Unfenced ordinary pod in the Team namespace (spoof target, and a pod-to-pod target).
+# Unfenced ordinary pod in the sandbox namespace (spoof target, and a pod-to-pod target).
 apiVersion: v1
 kind: Pod
 metadata: {name: victim, namespace: team-a, labels: {app: victim}}

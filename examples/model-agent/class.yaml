@@ -1,5 +1,5 @@
 # The SandboxClass for the model-agent walkthrough, and the grant that lets
-# Team research use it. A platform admin applies this.
+# namespace research use it. A platform admin applies this.
 #
 #   kubectl apply -f examples/model-agent/class.yaml
 #   boxectl sandbox create agent-1 --class model-agent -n research

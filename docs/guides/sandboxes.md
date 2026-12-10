@@ -1,7 +1,7 @@
 ---
 title: Sandboxes
 weight: 1
-description: Write SandboxClasses, grant Teams their use, create Sandboxes, and run Docker in a Guest.
+description: Write SandboxClasses, grant their use in namespaces, create Sandboxes, and run Docker in a Guest.
 ---
 
 # Sandboxes
@@ -54,7 +54,7 @@ Classes are read once per Sandbox at render time; editing or deleting a class do
 
 More examples: [`custom-uid.yaml`](../../examples/sandbox-classes/custom-uid.yaml), [`root.yaml`](../../examples/sandbox-classes/root.yaml), [`docker.yaml`](../../examples/sandbox-classes/docker.yaml).
 
-### Grant `use` and Team RBAC
+### Grant `use` and namespace RBAC
 
 Creating a `Sandbox` of class `x` in namespace `n` requires RBAC verb `use` on `sandboxclasses` (`resourceNames: [x]`) in `n`, enforced by `boxe-sandbox-class-use` ([`examples/sandbox-classes/use-grant.yaml`](../../examples/sandbox-classes/use-grant.yaml)):
 
@@ -72,10 +72,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: sandbox-classes, namespace: agents}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes}
-subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agent-developers}]
 ```
 
-Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
+Sandbox users using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/namespace.yaml`](../../examples/model-agent/namespace.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
 
 ## For Sandbox users
 

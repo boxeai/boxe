@@ -235,7 +235,7 @@ func TestCredentialConflicts(t *testing.T) {
 			},
 			rejected: []string{"a", "b"},
 			message: "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/s/k on https rule research/a rules[0], none on https rule research/b rules[0]; " +
-				"give every rule naming it the same credential, for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression",
+				"give every rule naming it the same credential, for example by putting the credential on the namespace-wide rule too, or by excluding those Sandboxes from the namespace-wide policy's sandboxSelector with a NotIn expression",
 		},
 		{
 			name: "cleartext leg",

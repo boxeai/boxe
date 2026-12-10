@@ -8,7 +8,7 @@
 # class, so a Sandbox no per-Sandbox policy names has no egress.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-sblabel, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-sblabel, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass

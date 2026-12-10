@@ -291,7 +291,7 @@ func dlSetup(t *testing.T) string {
 			_, _ = dlTry("delete", "namespace", dlNS, "--ignore-not-found", "--wait=false")
 		}
 	})
-	e2eCreateTeamNS(t, dlNS)
+	e2eCreateSandboxNS(t, dlNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
 kubectl --context %[1]s -n %[2]s create configmap dl-probe --from-file=decision_probe.py=test/e2e/testdata/decision_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`, dlCtx, dlNS))
 	setup.Dir = dlRoot

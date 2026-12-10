@@ -90,7 +90,7 @@ boxectl test examples/quickstart/egress-policy.tests.yaml
 
 ### 4. Create a Sandbox
 
-Apply [`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) (Team namespace `quickstart` labelled `boxe.dev/team: "true"`, `SandboxClass` `quickstart`, and the RBAC `use` grant) and the policy:
+Apply [`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) (sandbox namespace `quickstart` labelled `boxe.dev/enabled: "true"`, `SandboxClass` `quickstart`, and the RBAC `use` grant) and the policy:
 
 ```shell
 kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
@@ -165,12 +165,12 @@ make vm-down        # stop the Lima VM
 
 Run a harness calling Anthropic's Messages API where the Guest holds only a Placeholder and `boxe-egress` injects `$ANTHROPIC_API_KEY` from a Kubernetes Secret. Files live in [`examples/model-agent/`](../examples/model-agent/).
 
-### 1. The Team and the class
+### 1. The namespace and the class
 
-Create namespace `research`, Team RBAC, and `SandboxClass` `model-agent` (sets `ANTHROPIC_API_KEY=placeholder-not-a-key`):
+Create namespace `research`, namespace RBAC, and `SandboxClass` `model-agent` (sets `ANTHROPIC_API_KEY=placeholder-not-a-key`):
 
 ```shell
-kubectl --context kind-boxe apply -f examples/model-agent/team.yaml -f examples/model-agent/class.yaml
+kubectl --context kind-boxe apply -f examples/model-agent/namespace.yaml -f examples/model-agent/class.yaml
 ```
 
 ### 2. The key and the grant
@@ -239,7 +239,7 @@ boxectl events --context kind-boxe -n research --sandbox agent-1 --decision allo
 ```shell
 boxectl sandbox delete agent-1 -n research --context kind-boxe
 kubectl --context kind-boxe delete -f examples/model-agent/egress-policy.yaml -f examples/model-agent/class.yaml
-kubectl --context kind-boxe delete -f examples/model-agent/team.yaml   # the namespace, with the Secret
+kubectl --context kind-boxe delete -f examples/model-agent/namespace.yaml   # the namespace, with the Secret
 kubectl --context kind-boxe -n boxe-system delete configmap boxe-credprovider-k8s-namespace-policy
 kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s
 ```

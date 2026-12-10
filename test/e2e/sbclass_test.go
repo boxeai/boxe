@@ -115,7 +115,7 @@ func TestSandboxClass(t *testing.T) {
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", scNS, "--ignore-not-found", "--wait=false")
 		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
 	})
-	e2eCreateTeamNS(t, scNS)
+	e2eCreateSandboxNS(t, scNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbclass/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

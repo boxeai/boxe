@@ -468,12 +468,12 @@ func TestNamespacePolicy(t *testing.T) {
 
 	t.Run("a secretSelector narrows the grant; grants add up", func(t *testing.T) {
 		sec, _ := f.client.CoreV1().Secrets("shared-keys").Get(context.Background(), "openai", metav1.GetOptions{})
-		sec.Labels = map[string]string{"boxe.dev/team": "research"}
+		sec.Labels = map[string]string{"boxe.dev/owner": "research"}
 		if _, err := f.client.CoreV1().Secrets("shared-keys").Update(context.Background(), sec, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		f.setPolicy(t, `policies:
-- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/team: research}}}`)
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/owner: research}}}`)
 		if _, err := f.call(t, gw, shared); err != nil {
 			t.Fatal(err)
 		}
@@ -484,7 +484,7 @@ func TestNamespacePolicy(t *testing.T) {
 		assertRefused(t, err, codes.PermissionDenied)
 		// A second, broader policy for the namespace adds to the first.
 		f.setPolicy(t, `policies:
-- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/team: research}}}
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/owner: research}}}
 - {namespace: `+team+`, allowedNamespaces: [shared-keys]}`)
 		if _, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key")); err != nil {
 			t.Fatal(err)

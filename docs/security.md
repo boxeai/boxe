@@ -11,7 +11,7 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 ## Threat model
 
 - **Adversary:** Arbitrary code with root inside the microVM (at any security level), able to run Docker, reconfigure Guest networking, spoof packets, and inspect Guest memory/filesystem.
-- **Out of scope:** Hostile platform admins, hostile Team members (single organisation; hard multi-tenancy between Teams is not a goal), and attackers who already hold root on a sandbox node.
+- **Out of scope:** Hostile platform admins, hostile namespace users (single organisation; hard multi-tenancy between namespaces is not a goal), and attackers who already hold root on a sandbox node.
 
 ## Guarantees
 
@@ -40,7 +40,7 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Abuse allowed credential | Method/path routes, strict path canonicality, IAM role `sub` scoping | `TestRoutes`, `TestCredentialExfiltration/2-read-only-git-host`, `TestSigV4` |
 | Exfiltrate over DNS | `boxe-egress` `/dns-query` answers only policy-covered names; `boxe-fence` drops direct UDP/TCP `:53` | `TestDNSRelay/guest`, `TestDNSRelay/nested-docker` |
 | Direct pod-to-pod / Sandbox-to-Sandbox | `boxe-fence` denies all pod-to-pod egress and all ingress | `TestSandboxIsolation/no-direct-path-between-sandboxes-or-to-nodes`, `TestFenceThreatMatrix/inbound-confinement` |
-| Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestAWSOIDC/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
+| Cross-namespace secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestAWSOIDC/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | Token audience is `boxe-egress` only; API unreachable | `TestThreatMatrix/tamper-with-policy` |
 | Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
 | Act from unclaimed warm VM | Unclaimed VMs fail `boxe-egress` and `boxe-identity` binding checks | `TestEgressGateway`, `TestSandboxToken/unclaimed warm-pool Sandbox` |

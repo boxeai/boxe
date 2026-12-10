@@ -20,7 +20,7 @@ How boxe works inside. For user concepts, read [the overview](../overview.md); f
 
 Core constraints:
 - **The Guest is hostile.** Nothing inside the VM is an enforcement point.
-- **One organisation, Teams as namespaces.** Team members are trusted; hard multi-tenancy is not a goal.
+- **One organisation, namespaces as boundaries.** Namespace users are trusted; hard multi-tenancy is not a goal.
 - **Scale:** tens to low hundreds of concurrent Sandboxes, shared gateways rather than per-Sandbox proxies.
 - **Kubernetes 1.37+**, where `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy` are GA.
 - **Not supported:** raw TCP/UDP egress, IPv6, protocol-aware rules (MCP/GraphQL), per-program rules, RAM snapshots, VM reuse across Sandboxes, GPU passthrough.
@@ -54,7 +54,7 @@ Core constraints:
 | `boxe-forwarder` | Native sidecar inside every Sandbox pod (`NET_ADMIN`, never `privileged`, read-only rootfs) | Installs VM-local nftables (`inet boxe_guest`) to transparently redirect Guest TCP and DNS (including nested Docker bridges) over TLS 1.3 + HTTP/2 to `boxe-egress:8443`. Untrusted convenience layer only. |
 | `boxe-egress` | Deployment (2+ replicas) | `boxe-extproc` (`:8443` TLS 1.3 + H2 front-end, `TokenReview` + live pod/IP/Sandbox auth, in-process DNS relay, immediate narrowing cancellation, policy engine, LDS matcher server, connection-log reader) + stock Envoy on `127.0.0.1:8444` (mTLS loopback, TLS MITM, HTTP routing) + `boxe-certminter` (MITM leaf certs over SDS). |
 | `boxe-identity` | Deployment | Mints RS256 Sandbox Tokens and serves the OIDC discovery document and JWKS (`api/proto/boxe/identity/v1/`). |
-| `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
+| `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-namespace `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
 | `boxe ca-publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
 | `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
@@ -74,7 +74,7 @@ Two tiers, both SPIFFE-shaped without SPIRE:
 
 ## 4. Confinement
 
-`boxe-controller` creates a `boxe-fence` NetworkPolicy in every Team namespace (`boxe.dev/team: "true"`) limiting pods labelled `boxe.dev/fenced: "true"` to TCP egress to `boxe-egress:8443` and denying all ingress (conntrack permits replies), then labels the namespace `boxe.dev/fenced: "true"`. Four admission policies (`boxe-fence-*`) stamp `boxe.dev/fenced: "true"` on Sandbox pods at creation, lock it immutable, and restrict NetworkPolicy/Cilium policy writes in Team/fenced namespaces to `boxe-controller`.
+`boxe-controller` creates a `boxe-fence` NetworkPolicy in every sandbox namespace (`boxe.dev/enabled: "true"`) limiting pods labelled `boxe.dev/fenced: "true"` to TCP egress to `boxe-egress:8443` and denying all ingress (conntrack permits replies), then labels the namespace `boxe.dev/fenced: "true"`. Four admission policies (`boxe-fence-*`) stamp `boxe.dev/fenced: "true"` on Sandbox pods at creation, lock it immutable, and restrict NetworkPolicy/Cilium policy writes in enabled/fenced namespaces to `boxe-controller`.
 
 Cilium enforces `boxe-fence` at the pod boundary (`socketLB.hostNamespaceOnly=true` is required so ClusterIP Services work from Kata VMs). Sandbox nodes require `privileged_without_host_devices = true` on containerd's Kata handler as an install prerequisite before enabling `Privileged` classes.
 

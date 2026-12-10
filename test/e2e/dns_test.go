@@ -218,7 +218,7 @@ func TestDNSRelay(t *testing.T) {
 	e.mustKubectl("get", "crd", "egresspolicies.boxe.boxeai.github.io")
 
 	_, _ = e.kubectl("delete", "ns", dnsNS, "--wait=true", "--timeout=120s")
-	e2eCreateTeamNS(t, dnsNS)
+	e2eCreateSandboxNS(t, dnsNS)
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() { _, _ = e.kubectl("delete", "ns", dnsNS, "--wait=false") })
 	}

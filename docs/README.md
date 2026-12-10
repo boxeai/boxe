@@ -14,7 +14,7 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 
 ## Guides
 
-- [Sandboxes](guides/sandboxes.md): write SandboxClasses, grant them to Teams, create Sandboxes, run Docker in the Guest.
+- [Sandboxes](guides/sandboxes.md): write SandboxClasses, grant `use` in namespaces, create Sandboxes, run Docker in the Guest.
 - [Egress](guides/egress.md): write Egress Policies, roll them out in Audit mode, test them offline.
 - [Credentials](guides/credentials.md): inject API keys and tokens, re-sign AWS requests, hand out Sandbox Tokens.
 - [Operations](guides/operations.md): decision events, metrics and alerts, rotation, upgrades, troubleshooting a denial.

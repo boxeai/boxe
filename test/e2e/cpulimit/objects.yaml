@@ -5,7 +5,7 @@
 # quarter of one.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cpulimit, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-cpulimit, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass

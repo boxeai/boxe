@@ -1,7 +1,7 @@
 # Per-namespace NetworkPolicy fence admission guards.
 #
-# boxe-controller writes NetworkPolicy boxe-fence into every Team namespace
-# (boxe.dev/team=true) and only then sets boxe.dev/fenced=true on the
+# boxe-controller writes NetworkPolicy boxe-fence into every sandbox namespace
+# (boxe.dev/enabled=true) and only then sets boxe.dev/fenced=true on the
 # namespace. Four admission policies enforce the fence invariants inside
 # kube-apiserver (admissionregistration.k8s.io/v1, fail closed):
 #
@@ -17,7 +17,7 @@
 #      running pod without boxe.dev/fenced=true cannot become a Sandbox pod.
 # 3. boxe-fence-netpol-writers (ValidatingAdmissionPolicy): only
 #    boxe-controller may create, update or delete NetworkPolicies or Cilium
-#    network policies in Team or fenced namespaces, whatever RBAC grants
+#    network policies in enabled or fenced namespaces, whatever RBAC grants
 #    (except kube-system:namespace-controller deleting resources in a
 #    terminating namespace).
 # 4. boxe-fence-namespace-label (ValidatingAdmissionPolicy): only
@@ -88,7 +88,7 @@ spec:
       request.operation != 'CREATE' || !variables.isSandboxPod || variables.nsFenced
     messageExpression: >-
       'Sandbox pods are admitted only in fenced namespaces: namespace ' + request.namespace +
-      ' does not carry boxe.dev/fenced=true (label it boxe.dev/team=true and wait for boxe-controller to fence it)'
+      ' does not carry boxe.dev/fenced=true (label it boxe.dev/enabled=true and wait for boxe-controller to fence it)'
     reason: Forbidden
   - expression: >-
       request.operation != 'UPDATE' || (
@@ -121,7 +121,7 @@ spec:
   - name: guarded
     expression: >-
       (has(namespaceObject.metadata.labels) && 'boxe.dev/fenced' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.dev/fenced'] == 'true') ||
-      (has(namespaceObject.metadata.labels) && 'boxe.dev/team' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.dev/team'] == 'true')
+      (has(namespaceObject.metadata.labels) && 'boxe.dev/enabled' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.dev/enabled'] == 'true')
   validations:
   - expression: >-
       !variables.guarded ||
@@ -129,7 +129,7 @@ spec:
       (request.operation == 'DELETE' &&
        request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller' &&
        has(namespaceObject.metadata.deletionTimestamp))
-    message: network policies in Team namespaces are managed by boxe-controller only
+    message: network policies in sandbox namespaces are managed by boxe-controller only
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

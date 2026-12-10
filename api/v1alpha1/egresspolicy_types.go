@@ -4,7 +4,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// EgressPolicy is a Team-owned set of allow rules for the outbound traffic of
+// EgressPolicy is a namespaced set of allow rules for the outbound traffic of
 // the Sandboxes it selects in its own namespace. Anything no rule allows is
 // denied; a Sandbox no policy selects has no egress at all, including DNS.
 // When several policies select one Sandbox, its effective policy is the

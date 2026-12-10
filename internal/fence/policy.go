@@ -1,5 +1,5 @@
 // Package fence reconciles the per-namespace NetworkPolicy fence
-// (boxe-fence) for Team namespaces and marks each namespace fenced once its
+// (boxe-fence) for sandbox namespaces and marks each namespace fenced once its
 // policy is in place.
 package fence
 
@@ -16,15 +16,15 @@ import (
 )
 
 const (
-	// LabelTeam marks a Kubernetes namespace as a boxe Team namespace to be
+	// LabelEnabled marks a Kubernetes namespace as a sandbox namespace to be
 	// fenced by boxe-controller.
-	LabelTeam = "boxe.dev/team"
-	// LabelFenced marks a Team namespace as fenced (set by boxe-controller
+	LabelEnabled = "boxe.dev/enabled"
+	// LabelFenced marks a sandbox namespace as fenced (set by boxe-controller
 	// only after boxe-fence exists), and marks every Sandbox pod (stamped at
 	// pod creation and locked immutable by admission) so boxe-fence selects it.
 	LabelFenced = "boxe.dev/fenced"
 	// NetworkPolicyName is the single NetworkPolicy boxe-controller maintains
-	// in each Team namespace.
+	// in each sandbox namespace.
 	NetworkPolicyName = "boxe-fence"
 	// FieldManager is boxe-controller's field manager on NetworkPolicies and
 	// namespace patches.
@@ -41,7 +41,7 @@ const (
 )
 
 // SystemNamespaces are never fenced by boxe-controller, even if labelled
-// boxe.dev/team=true.
+// boxe.dev/enabled=true.
 var SystemNamespaces = []string{
 	"kube-system",
 	"kube-public",
@@ -58,17 +58,17 @@ func IsSystemNamespace(name string) bool {
 }
 
 // WantFence reports whether boxe-controller must maintain boxe-fence in ns:
-// non-system, not terminating, and labelled boxe.dev/team=true or already
-// marked boxe.dev/fenced=true (so removing boxe.dev/team never drops the fence
+// non-system, not terminating, and labelled boxe.dev/enabled=true or already
+// marked boxe.dev/fenced=true (so removing boxe.dev/enabled never drops the fence
 // on a namespace that may still hold running Sandboxes).
 func WantFence(ns *corev1.Namespace) bool {
 	if ns == nil || ns.DeletionTimestamp != nil || IsSystemNamespace(ns.Name) {
 		return false
 	}
-	return ns.Labels[LabelTeam] == "true" || ns.Labels[LabelFenced] == "true"
+	return ns.Labels[LabelEnabled] == "true" || ns.Labels[LabelFenced] == "true"
 }
 
-// DesiredNetworkPolicy returns the exact boxe-fence NetworkPolicy for a Team
+// DesiredNetworkPolicy returns the exact boxe-fence NetworkPolicy for a sandbox
 // namespace: pods labelled boxe.dev/fenced=true may open TCP connections only
 // to boxe-egress's port in installNamespace, and accept no inbound connections
 // (conntrack permits replies to outbound connections).

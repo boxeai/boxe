@@ -23,7 +23,7 @@ tests:
       value:
       - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
   - notExists: {path: spec.matchConstraints.namespaceSelector}
-- it: guards NetworkPolicies and Cilium policy kinds in Team and fenced namespaces, failing closed
+- it: guards NetworkPolicies and Cilium policy kinds in enabled and fenced namespaces, failing closed
   documentIndex: 4
   asserts:
   - isKind: {of: ValidatingAdmissionPolicy}

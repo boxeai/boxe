@@ -1,11 +1,11 @@
-# The quickstart's Team namespace, a SandboxClass with curl in it, and the
+# The quickstart's sandbox namespace, a SandboxClass with curl in it, and the
 # grant that lets the namespace use the class. Walkthrough:
 # docs/quickstart.md.
 #
 #   kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml
 apiVersion: v1
 kind: Namespace
-metadata: {name: quickstart, labels: {boxe.dev/team: "true"}}
+metadata: {name: quickstart, labels: {boxe.dev/enabled: "true"}}
 ---
 # Cluster-scoped; only a platform admin writes classes. boxe renders the pod:
 # Kata, no service account token, UID 1000 with no capabilities (security

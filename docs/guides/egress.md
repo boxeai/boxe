@@ -72,7 +72,7 @@ When multiple policies select one Sandbox:
 2. **Routes union** only across rules naming the **same** `(pattern, leg, port)`.
 3. **Verdicts and effects must agree** on the same `(pattern, leg, port)`. Mixing `https` with `tlsPassthrough`, or a credential in one policy with none in another, **rejects every conflicting policy** for that Sandbox (`Accepted=False`, reason `Conflict`) and denies all hosts they name.
 
-Fix credential conflicts between a team-wide policy and an agent-specific policy either by putting the credential on both or excluding the agent from the team-wide selector with `NotIn`:
+Fix credential conflicts between a namespace-wide policy and an agent-specific policy either by putting the credential on both or excluding the agent from the namespace-wide selector with `NotIn`:
 
 ```yaml
 sandboxSelector:

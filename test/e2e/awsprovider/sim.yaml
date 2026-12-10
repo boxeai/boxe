@@ -10,7 +10,7 @@
 # test/test key is never used.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp-sim, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-awsp-sim, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: v1
 kind: Service

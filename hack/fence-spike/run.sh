@@ -146,7 +146,7 @@ want 0 "$(grep -c BLAST-down-fenced- "$T/back-sink.txt")" "the same fenced pod's
 want closed "$(open_from guest "$SINK" 9000)" "running Guest -> internet, agent back"
 kc -n team-a delete pod down-fenced down-open --wait=false >/dev/null
 
-echo "== 3. a Team member (edit, plus every verb on network policies) tries to open the fence"
+echo "== 3. a namespace user (edit, plus every verb on network policies) tries to open the fence"
 A=(--as=system:serviceaccount:team-a:alice)
 refused() { if "$@" >/dev/null 2>&1; then bad "allowed: ${*: -4}"; else ok "refused: ${*: -4}"; fi; }
 refused kc "${A[@]}" create -f - <<<'{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"allow-all","namespace":"team-a"},"spec":{"podSelector":{},"policyTypes":["Egress"],"egress":[{}]}}'

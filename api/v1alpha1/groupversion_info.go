@@ -1,5 +1,5 @@
-// Package v1alpha1 is boxe's v1alpha1 API: the EgressPolicy a Team writes to
-// allow its Sandboxes' outbound traffic.
+// Package v1alpha1 is boxe's v1alpha1 API: EgressPolicy, Sandbox, and
+// SandboxClass resources.
 //
 // The group name is provisional (docs/dev/roadmap.md, open questions).
 //

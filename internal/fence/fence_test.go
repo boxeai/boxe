@@ -13,9 +13,9 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
-func TestReconcileFencesTeamNamespaceInOrder(t *testing.T) {
+func TestReconcileFencesEnabledNamespaceInOrder(t *testing.T) {
 	cs := fake.NewClientset(&corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelTeam: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelEnabled: "true"}},
 	})
 	r := &Reconciler{Kube: cs}
 	if err := r.Reconcile(context.Background(), "team-a"); err != nil {
@@ -66,7 +66,7 @@ func TestReconcileFencesTeamNamespaceInOrder(t *testing.T) {
 
 func TestReconcileFailsClosedWhenNetworkPolicyCreateFails(t *testing.T) {
 	cs := fake.NewClientset(&corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelTeam: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "team-a", Labels: map[string]string{LabelEnabled: "true"}},
 	})
 	cs.PrependReactor("create", "networkpolicies", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("apiserver unavailable")
@@ -84,8 +84,8 @@ func TestReconcileFailsClosedWhenNetworkPolicyCreateFails(t *testing.T) {
 	}
 }
 
-func TestReconcileRestoresTamperedOrDeletedFenceEvenWithoutTeamLabel(t *testing.T) {
-	// Namespace still carries boxe.dev/fenced=true, even though boxe.dev/team
+func TestReconcileRestoresTamperedOrDeletedFenceEvenWithoutEnabledLabel(t *testing.T) {
+	// Namespace still carries boxe.dev/fenced=true, even though boxe.dev/enabled
 	// was removed, and its NetworkPolicy was widened to allow all egress.
 	cs := fake.NewClientset(
 		&corev1.Namespace{
@@ -116,10 +116,10 @@ func TestReconcileRestoresTamperedOrDeletedFenceEvenWithoutTeamLabel(t *testing.
 func TestReconcileSkipsSystemAndUntaggedNamespaces(t *testing.T) {
 	now := metav1.Now()
 	cs := fake.NewClientset(
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", Labels: map[string]string{LabelTeam: "true"}}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "boxe-system", Labels: map[string]string{LabelTeam: "true"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", Labels: map[string]string{LabelEnabled: "true"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "boxe-system", Labels: map[string]string{LabelEnabled: "true"}}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}},
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "dying", DeletionTimestamp: &now, Labels: map[string]string{LabelTeam: "true"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "dying", DeletionTimestamp: &now, Labels: map[string]string{LabelEnabled: "true"}}},
 	)
 	r := &Reconciler{Kube: cs}
 	for _, name := range []string{"kube-system", "boxe-system", "default", "dying", "missing"} {

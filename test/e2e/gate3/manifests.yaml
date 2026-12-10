@@ -16,7 +16,7 @@
 # test/e2e/backend_test.go), the only writer boxe-backend-writer allows.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy

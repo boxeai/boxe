@@ -130,7 +130,7 @@ See [`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) for al
 
 ### Write a SandboxClass
 
-No `SandboxClass` ships by default. Create one and grant RBAC `use` to Team namespaces ([Sandboxes guide](guides/sandboxes.md), [`examples/sandbox-classes/`](../examples/sandbox-classes/)).
+No `SandboxClass` ships by default. Create one and grant RBAC `use` to sandbox namespaces ([Sandboxes guide](guides/sandboxes.md), [`examples/sandbox-classes/`](../examples/sandbox-classes/)).
 
 ### AWS
 

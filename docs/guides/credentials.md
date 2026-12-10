@@ -24,7 +24,7 @@ Bundled providers:
    ```
    (Trailing CR/LF are trimmed by the gateway; empty values or remaining control characters fail closed with `503`.)
 
-2. **Grant access as a cluster admin** via ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (nothing is granted by default, not even a Team's own namespace; optional `secretSelector.matchLabels` narrows which Secrets match), then restart `boxe-credprovider-k8s`:
+2. **Grant access as a cluster admin** via ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (nothing is granted by default, not even a Sandbox's own namespace; optional `secretSelector.matchLabels` narrows which Secrets match), then restart `boxe-credprovider-k8s`:
    ```yaml
    apiVersion: v1
    kind: ConfigMap
@@ -59,7 +59,7 @@ Key safety guarantees:
 
 The Guest's AWS SDK signs requests using Placeholder env vars set on the class/Sandbox (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_STS_REGIONAL_ENDPOINTS=regional`, `AWS_EC2_METADATA_DISABLED=true`; boxe sets `AWS_CA_BUNDLE`). `boxe-egress` verifies the credential scope against the hostname, strips the Guest signature, and re-signs with real credentials.
 
-### IAM role per Team (`aws.boxe.dev`)
+### IAM role per namespace (`aws.boxe.dev`)
 
 `boxe-credprovider-aws` exchanges a Sandbox Token (`aud: sts.amazonaws.com`) via `AssumeRoleWithWebIdentity` with the Sandbox name as session name (no k8s namespace policy needed — the IAM trust policy decides). Complete manifests live in [`examples/aws/`](../../examples/aws/):
 
