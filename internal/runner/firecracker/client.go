@@ -123,6 +123,18 @@ func (c *Client) PutVsock(ctx context.Context, cfg VsockConfig) error {
 	return c.do(ctx, http.MethodPut, "/vsock", cfg, nil)
 }
 
+// NetworkInterface configures one virtio-net tap device.
+type NetworkInterface struct {
+	IfaceID     string `json:"iface_id"`
+	GuestMAC    string `json:"guest_mac,omitempty"`
+	HostDevName string `json:"host_dev_name"`
+}
+
+// PutNetworkInterface calls PUT /network-interfaces/<iface_id>.
+func (c *Client) PutNetworkInterface(ctx context.Context, ni NetworkInterface) error {
+	return c.do(ctx, http.MethodPut, "/network-interfaces/"+ni.IfaceID, ni, nil)
+}
+
 // StartInstance calls PUT /actions with InstanceStart.
 func (c *Client) StartInstance(ctx context.Context) error {
 	return c.do(ctx, http.MethodPut, "/actions", map[string]string{"action_type": "InstanceStart"}, nil)

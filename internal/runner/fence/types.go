@@ -15,6 +15,8 @@ const (
 	GatewayIP = "10.200.0.1"
 	// GuestMAC is the constant MAC address every Firecracker Guest uses on eth0.
 	GuestMAC = "02:fc:00:00:00:02"
+	// GatewayMAC is the constant MAC address of host tap0 inside every VM netns.
+	GatewayMAC = "02:fc:00:00:00:01"
 	// TapName is the tap device name inside each VM's netns.
 	TapName = "tap0"
 	// GatewayPort is the TCP port the host Terminator listens on inside the netns.
@@ -22,7 +24,7 @@ const (
 	// DNSPort is the UDP/TCP DNS port the host Terminator listens on inside the netns.
 	DNSPort = 53
 	// NetNSRunDir is the standard Linux named network namespace directory.
-	NetNSRunDir = "/var/run/netns"
+	NetNSRunDir = "/run/netns"
 )
 
 // NetNSName returns the deterministic host netns name for a Sandbox VM ID.

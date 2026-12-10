@@ -23,9 +23,9 @@ type Terminator struct {
 	opts     Options
 	ln       net.Listener
 	udpConn  net.PacketConn
+	srv      *http.Server
 	h2Client *h2conn.Client
 	pool     h2conn.Pool
-	srv      *http.Server
 	ctx      context.Context
 	cancel   context.CancelFunc
 
@@ -89,9 +89,12 @@ func Start(opts Options) (*Terminator, error) {
 		return cc, nil
 	}
 
+	var protos http.Protocols
+	protos.SetUnencryptedHTTP2(true)
 	t.srv = &http.Server{
 		Handler:           http.HandlerFunc(t.serveHTTP),
 		ReadHeaderTimeout: 10 * time.Second,
+		Protocols:         &protos,
 	}
 	go func() { _ = t.srv.Serve(ln) }()
 	if pc != nil {
@@ -221,32 +224,54 @@ func (t *Terminator) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
-		return
+	w.WriteHeader(http.StatusOK)
+	fl, _ := w.(http.Flusher)
+	if fl != nil {
+		fl.Flush()
 	}
-	clientConn, brw, err := hj.Hijack()
-	if err != nil {
-		_ = pw.Close()
-		return
-	}
-	defer func() { _ = clientConn.Close() }()
-	_, _ = io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n")
 
-	var wg sync.WaitGroup
-	wg.Add(2)
+	stopClose := context.AfterFunc(reqCtx, func() {
+		_ = pw.CloseWithError(context.Canceled)
+		_ = upResp.Body.Close()
+		_ = r.Body.Close()
+	})
+	defer stopClose()
+
+	upDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(pw, brw)
-		_ = pw.Close()
+		defer close(upDone)
+		if _, cerr := io.Copy(pw, r.Body); cerr != nil {
+			_ = pw.CloseWithError(cerr)
+		} else {
+			_ = pw.Close()
+		}
 	}()
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(clientConn, upResp.Body)
-		cancel()
-	}()
-	wg.Wait()
+
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := upResp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				cancel()
+				break
+			}
+			if fl != nil {
+				fl.Flush()
+			}
+		}
+		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				cancel()
+			}
+			break
+		}
+	}
+	if reqCtx.Err() != nil {
+		_ = r.Body.Close()
+		<-upDone
+		panic(http.ErrAbortHandler)
+	}
+	_ = pw.Close()
 }
 
 func (t *Terminator) handleDNSQuery(w http.ResponseWriter, r *http.Request) {

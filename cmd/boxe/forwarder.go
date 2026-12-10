@@ -63,6 +63,7 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 	trustDomain := fs.String("trust-domain", defaultTD, "SPIFFE trust domain")
 	tokenFile := fs.String("token-file", "/var/run/boxe-forwarder/token", "projected serviceAccountToken file (audience boxe-egress)")
 	caFile := fs.String("ca-file", "/var/run/boxe-forwarder/ca.pem", "component identity CA trust bundle")
+	plain := fs.Bool("plain", false, "connect over unencrypted HTTP/2 without bearer token (Firecracker Guest -> host terminator)")
 	healthListen := fs.String("health-listen", "127.0.0.1:15021", "loopback HTTP /readyz listen address")
 	_ = fs.Parse(args)
 
@@ -74,6 +75,7 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 		TrustDomain:  *trustDomain,
 		TokenFile:    *tokenFile,
 		CAFile:       *caFile,
+		Plain:        *plain,
 		TCPListen:    ":15001",
 		DNSListen:    ":15053",
 		HealthListen: *healthListen,
@@ -120,6 +122,7 @@ type forwarderConfig struct {
 	TrustDomain     string
 	TokenFile       string
 	CAFile          string
+	Plain           bool
 	TCPListen       string
 	DNSListen       string
 	HealthListen    string
@@ -198,13 +201,17 @@ func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	bundle, err := tlsconfig.NewBundle(cfg.CAFile, 5*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("loading component trust bundle: %w", err)
-	}
-	tokens, err := newTokenSource(cfg.TokenFile, tokenRefreshInterval, cfg.Now, cfg.Log)
-	if err != nil {
-		return nil, fmt.Errorf("loading service account token: %w", err)
+	var bundle *tlsconfig.Bundle
+	var tokens *tokenSource
+	if !cfg.Plain {
+		bundle, err = tlsconfig.NewBundle(cfg.CAFile, 5*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("loading component trust bundle: %w", err)
+		}
+		tokens, err = newTokenSource(cfg.TokenFile, tokenRefreshInterval, cfg.Now, cfg.Log)
+		if err != nil {
+			return nil, fmt.Errorf("loading service account token: %w", err)
+		}
 	}
 	f := &Forwarder{
 		cfg:       cfg,
@@ -314,6 +321,15 @@ func (f *Forwarder) dial(ctx context.Context) (*http.ClientConn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dialing boxe-egress %s: %w", f.cfg.EgressAddr, err)
 	}
+	if f.cfg.Plain {
+		cc, err := f.h2.NewPlainClientConn(raw)
+		if err != nil {
+			_ = raw.Close()
+			return nil, fmt.Errorf("boxe-egress plain h2: %w", err)
+		}
+		f.cfg.Log.Debug("connected to host terminator", "addr", f.cfg.EgressAddr, "local", raw.LocalAddr().String())
+		return cc, nil
+	}
 	tc := tls.Client(raw, &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		MaxVersion: tls.VersionTLS13,
@@ -375,11 +391,15 @@ func (f *Forwarder) handleTCP(parent context.Context, guest *net.TCPConn) {
 		return
 	}
 	authority := orig.String()
-	token, err := f.tokens.Token()
-	if err != nil {
-		f.cfg.Log.Warn("no service account token; resetting connection", "authority", authority, "err", err)
-		resetTCP(guest)
-		return
+	hdr := http.Header{"User-Agent": {""}}
+	if !f.cfg.Plain {
+		token, err := f.tokens.Token()
+		if err != nil {
+			f.cfg.Log.Warn("no service account token; resetting connection", "authority", authority, "err", err)
+			resetTCP(guest)
+			return
+		}
+		hdr.Set("Proxy-Authorization", "Bearer "+token)
 	}
 
 	ctx, cancel := context.WithCancel(parent)
@@ -394,13 +414,10 @@ func (f *Forwarder) handleTCP(parent context.Context, guest *net.TCPConn) {
 
 	pr, pw := io.Pipe()
 	req := (&http.Request{
-		Method: http.MethodConnect,
-		URL:    &url.URL{Host: authority},
-		Host:   authority,
-		Header: http.Header{
-			"User-Agent":          {""},
-			"Proxy-Authorization": {"Bearer " + token},
-		},
+		Method:        http.MethodConnect,
+		URL:           &url.URL{Host: authority},
+		Host:          authority,
+		Header:        hdr,
 		Body:          pr,
 		ContentLength: -1,
 		Proto:         "HTTP/2.0",
@@ -569,10 +586,22 @@ func (f *Forwarder) handleDNSTCP(ctx context.Context, c net.Conn) {
 }
 
 func (f *Forwarder) forwardDNS(parent context.Context, raw []byte, transport string) []byte {
-	token, err := f.tokens.Token()
-	if err != nil {
-		f.cfg.Log.Warn("no service account token for DNS query", "err", err)
-		return servfail(raw)
+	hdr := http.Header{
+		"User-Agent":           {""},
+		"Content-Type":         {"application/dns-message"},
+		"Accept":               {"application/dns-message"},
+		"X-Boxe-DNS-Transport": {transport},
+	}
+	scheme := "https"
+	if f.cfg.Plain {
+		scheme = "http"
+	} else {
+		token, err := f.tokens.Token()
+		if err != nil {
+			f.cfg.Log.Warn("no service account token for DNS query", "err", err)
+			return servfail(raw)
+		}
+		hdr.Set("Authorization", "Bearer "+token)
 	}
 	ctx, cancel := context.WithTimeout(parent, f.cfg.DNSTimeout)
 	defer cancel()
@@ -583,16 +612,10 @@ func (f *Forwarder) forwardDNS(parent context.Context, raw []byte, transport str
 		return servfail(raw)
 	}
 	req := (&http.Request{
-		Method: http.MethodPost,
-		URL:    &url.URL{Scheme: "https", Host: f.cfg.EgressAddr, Path: "/dns-query"},
-		Host:   f.cfg.EgressAddr,
-		Header: http.Header{
-			"User-Agent":           {""},
-			"Content-Type":         {"application/dns-message"},
-			"Accept":               {"application/dns-message"},
-			"Authorization":        {"Bearer " + token},
-			"X-Boxe-DNS-Transport": {transport},
-		},
+		Method:        http.MethodPost,
+		URL:           &url.URL{Scheme: scheme, Host: f.cfg.EgressAddr, Path: "/dns-query"},
+		Host:          f.cfg.EgressAddr,
+		Header:        hdr,
 		Body:          io.NopCloser(bytes.NewReader(raw)),
 		ContentLength: int64(len(raw)),
 		Proto:         "HTTP/2.0",

@@ -129,6 +129,13 @@ func configureCurrentNetNS() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("lookup %s: %w", TapName, err)
 	}
+	gwHW, err := net.ParseMAC(GatewayMAC)
+	if err != nil {
+		return "", err
+	}
+	if err := netlink.LinkSetHardwareAddr(link, gwHW); err != nil {
+		return "", fmt.Errorf("set mac %s on %s: %w", GatewayMAC, TapName, err)
+	}
 	addr, err := netlink.ParseAddr(GatewayIP + "/30")
 	if err != nil {
 		return "", err

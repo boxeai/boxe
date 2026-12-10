@@ -11,7 +11,7 @@ func TestNetNSNameAndPath(t *testing.T) {
 		t.Fatalf("got %q, want bx-bfd9c4fb-3b40-49", name)
 	}
 	p, err := NetNSPath("gate1")
-	if err != nil || p != "/var/run/netns/bx-gate1" {
+	if err != nil || p != "/run/netns/bx-gate1" {
 		t.Fatalf("NetNSPath = (%q, %v)", p, err)
 	}
 	for _, bad := range []string{"", "../bad", "a/b", "bad_id"} {

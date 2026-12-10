@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,10 +22,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/runner/firecracker"
 	"github.com/boxeai/boxe/internal/runner/image"
 	"github.com/boxeai/boxe/internal/runner/node"
 	"github.com/boxeai/boxe/internal/runner/systemd"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 const (
@@ -61,6 +65,12 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 	fcVersion := fs.String("firecracker-version", defaultFirecrackerVer, "pinned Firecracker binary version directory under <data-dir>/bin")
 	nodeName := fs.String("node-name", os.Getenv("NODE_NAME"), "Kubernetes node name for the Pod informer (empty runs standalone adopt-only mode)")
 	kubeletPodsDir := fs.String("kubelet-pods-dir", "/var/lib/kubelet/pods", "host kubelet pods directory for emptyDir guest.sock binding")
+	egressAddr := fs.String("egress-addr", os.Getenv("BOXE_EGRESS_ADDR"), "boxe-egress address for per-VM channel terminator (host:port)")
+	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
+	certFile := fs.String("cert", "/var/run/boxe-certs/tls.crt", "boxe-runner component TLS certificate")
+	keyFile := fs.String("key", "/var/run/boxe-certs/tls.key", "boxe-runner component TLS private key")
+	trustBundle := fs.String("trust-bundle", "/var/run/boxe-certs/ca.crt", "component CA trust bundle")
+	egressToken := fs.String("egress-token", "/var/run/secrets/boxe-egress/token", "projected node-bound SA token file (audience boxe-egress)")
 	if err := fs.Parse(args); err != nil {
 		return usageError(err.Error() + "\n")
 	}
@@ -74,6 +84,18 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 		if err != nil {
 			return fmt.Errorf("kubernetes client: %w", err)
 		}
+		var egressTLS *tls.Config
+		if *egressAddr != "" {
+			src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trustBundle)
+			if err != nil {
+				return fmt.Errorf("load runner component cert: %w", err)
+			}
+			egressID, err := spiffeid.Component(*trustDomain, installsettings.Namespace, "boxe-egress")
+			if err != nil {
+				return err
+			}
+			egressTLS = src.ClientConfig(tlsconfig.AuthorizeIDs(egressID))
+		}
 		rec, err := node.New(ctx, node.Config{
 			NodeName:       *nodeName,
 			DataDir:        *dataDir,
@@ -81,13 +103,16 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 			KubeletPodsDir: *kubeletPodsDir,
 			JailerUID:      defaultJailerUID,
 			JailerGID:      defaultJailerGID,
+			EgressAddr:     *egressAddr,
+			EgressTLS:      egressTLS,
+			TokenPath:      *egressToken,
 			Kube:           kube,
 			Log:            log,
 		})
 		if err != nil {
 			return err
 		}
-		log.Info("boxe-runner started", "node", *nodeName, "data_dir", *dataDir, "firecracker_version", *fcVersion, "pid", os.Getpid())
+		log.Info("boxe-runner started", "node", *nodeName, "data_dir", *dataDir, "firecracker_version", *fcVersion, "egress_addr", *egressAddr, "pid", os.Getpid())
 		return rec.Run(ctx)
 	}
 

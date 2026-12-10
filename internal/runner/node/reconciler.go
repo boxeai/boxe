@@ -5,6 +5,9 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,11 +27,13 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/boxeai/boxe/internal/runner/bridge"
+	"github.com/boxeai/boxe/internal/runner/fence"
 	"github.com/boxeai/boxe/internal/runner/firecracker"
 	"github.com/boxeai/boxe/internal/runner/guestproto"
 	"github.com/boxeai/boxe/internal/runner/image"
 	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/runner/systemd"
+	"github.com/boxeai/boxe/internal/runner/terminator"
 )
 
 const (
@@ -48,6 +53,9 @@ type Config struct {
 	KubeletPodsDir string
 	JailerUID      uint32
 	JailerGID      uint32
+	EgressAddr     string
+	EgressTLS      *tls.Config
+	TokenPath      string
 	Kube           kubernetes.Interface
 	Log            *slog.Logger
 }
@@ -58,6 +66,7 @@ type managedVM struct {
 	podName   string
 	spec      firecracker.JailerSpec
 	br        *bridge.Server
+	term      *terminator.Terminator
 }
 
 // Reconciler watches Anchor Pods scheduled to Config.NodeName and drives their
@@ -186,6 +195,9 @@ func (r *Reconciler) closeBridgesOnly() {
 		if vm.br != nil {
 			vm.br.Close()
 		}
+		if vm.term != nil {
+			vm.term.Close()
+		}
 	}
 }
 
@@ -283,6 +295,14 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		r.cfg.Log.Warn("rebind guest.sock for adopted VM failed", "vm_id", podUID, "err", err)
 		return
 	}
+	nsPath, nsErr := fence.NetNSPath(podUID)
+	var term *terminator.Terminator
+	if nsErr == nil {
+		term, err = r.startTerminator(pod, nsPath)
+		if err != nil {
+			r.cfg.Log.Warn("rebind egress terminator for adopted VM failed", "vm_id", podUID, "err", err)
+		}
+	}
 
 	r.mu.Lock()
 	r.vms[podUID] = &managedVM{
@@ -291,6 +311,7 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		podName:   pod.Name,
 		spec:      spec,
 		br:        br,
+		term:      term,
 	}
 	r.mu.Unlock()
 
@@ -360,8 +381,29 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		return fmt.Errorf("ensure image %q: %w", vmSpec.Image, err)
 	}
 
+	fRes, err := fence.Setup(podUID)
+	if err != nil {
+		return fmt.Errorf("setup host fence: %w", err)
+	}
+	cleanupOnErr := true
+	var term *terminator.Terminator
+	defer func() {
+		if cleanupOnErr {
+			if term != nil {
+				term.Close()
+			}
+			_ = fence.Cleanup(podUID)
+		}
+	}()
+
+	term, err = r.startTerminator(pod, fRes.NetNSPath)
+	if err != nil {
+		return fmt.Errorf("start egress terminator: %w", err)
+	}
+
 	guestDir := filepath.Join(r.cfg.DataDir, "guest")
 	spec := r.jailerSpec(podUID)
+	spec.NetNSPath = fRes.NetNSPath
 	jailerArgs, err := spec.Args()
 	if err != nil {
 		return err
@@ -424,6 +466,13 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 	if err := fc.PutVsock(ctx, firecracker.VsockConfig{GuestCID: 3, UDSPath: firecracker.ChrootVsockPath}); err != nil {
 		return err
 	}
+	if err := fc.PutNetworkInterface(ctx, firecracker.NetworkInterface{
+		IfaceID:     "eth0",
+		GuestMAC:    fence.GuestMAC,
+		HostDevName: fence.TapName,
+	}); err != nil {
+		return err
+	}
 	if err := fc.StartInstance(ctx); err != nil {
 		return err
 	}
@@ -453,6 +502,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		return err
 	}
 
+	cleanupOnErr = false
 	r.mu.Lock()
 	r.vms[podUID] = &managedVM{
 		podUID:    podUID,
@@ -460,6 +510,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		podName:   pod.Name,
 		spec:      spec,
 		br:        br,
+		term:      term,
 	}
 	r.mu.Unlock()
 
@@ -501,6 +552,9 @@ func (r *Reconciler) stopVM(ctx context.Context, podUID, reason string) {
 	if vm != nil && vm.br != nil {
 		vm.br.Close()
 	}
+	if vm != nil && vm.term != nil {
+		vm.term.Close()
+	}
 	if err := r.mgr.StopVMService(ctx, podUID); err != nil {
 		r.cfg.Log.Warn("stop VM service failed", "vm_id", podUID, "reason", reason, "err", err)
 	}
@@ -508,7 +562,58 @@ func (r *Reconciler) stopVM(ctx context.Context, podUID, reason string) {
 	if err := spec.CleanupChroot(); err != nil {
 		r.cfg.Log.Warn("cleanup jailer chroot failed", "vm_id", podUID, "reason", reason, "err", err)
 	}
+	if err := fence.Cleanup(podUID); err != nil {
+		r.cfg.Log.Warn("cleanup host fence netns failed", "vm_id", podUID, "reason", reason, "err", err)
+	}
 	r.cfg.Log.Info("stopped_sandbox_vm", "vm_id", podUID, "reason", reason)
+}
+
+func (r *Reconciler) startTerminator(pod *corev1.Pod, netnsPath string) (*terminator.Terminator, error) {
+	if r.cfg.EgressAddr == "" || r.cfg.EgressTLS == nil || r.cfg.TokenPath == "" {
+		return nil, nil
+	}
+	sbxName, sbxUID := sandboxOwner(pod)
+	if sbxName == "" || sbxUID == "" {
+		return nil, fmt.Errorf("pod %s/%s missing Sandbox controller ownerReference", pod.Namespace, pod.Name)
+	}
+	tokenPath := r.cfg.TokenPath
+	return terminator.Start(terminator.Options{
+		NetNSPath:  netnsPath,
+		ListenAddr: fence.GatewayIP + ":8443",
+		DNSAddr:    fence.GatewayIP + ":53",
+		EgressAddr: r.cfg.EgressAddr,
+		EgressTLS:  r.cfg.EgressTLS,
+		Token: func() (string, error) {
+			b, err := os.ReadFile(tokenPath)
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSpace(string(b)), nil
+		},
+		Identity: terminator.ChannelIdentity{
+			Namespace:   pod.Namespace,
+			SandboxName: sbxName,
+			SandboxUID:  sbxUID,
+			PodUID:      string(pod.UID),
+			InstanceUID: newInstanceUID(),
+		},
+		Log: r.cfg.Log.With("pod_uid", string(pod.UID)),
+	})
+}
+
+func sandboxOwner(pod *corev1.Pod) (string, string) {
+	for _, ref := range pod.OwnerReferences {
+		if ref.Controller != nil && *ref.Controller && ref.APIVersion == sandboxAPIVersion && ref.Kind == sandboxKind {
+			return ref.Name, string(ref.UID)
+		}
+	}
+	return "", ""
+}
+
+func newInstanceUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 func waitDir(ctx context.Context, dir string, timeout time.Duration) error {

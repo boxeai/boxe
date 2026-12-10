@@ -32,10 +32,18 @@ func h2Only() *http.Protocols {
 	return p
 }
 
-// Client makes HTTP/2 client connections over handshaken TLS connections.
+func h2cOnly() *http.Protocols {
+	p := new(http.Protocols)
+	p.SetUnencryptedHTTP2(true)
+	return p
+}
+
+// Client makes HTTP/2 client connections over handshaken TLS connections (or
+// pre-dialed plaintext connections via NewPlainClientConn).
 // It keeps no pool: every connection is the caller's to use and close.
 type Client struct {
-	t *http.Transport
+	t      *http.Transport
+	plainT *http.Transport
 }
 
 type preDialed struct{}
@@ -44,21 +52,30 @@ type preDialed struct{}
 // health pings, frame sizes). Responses are never decompressed.
 func NewClient(conf http.HTTP2Config) *Client {
 	c := conf
-	return &Client{t: &http.Transport{
-		Protocols:          h2Only(),
-		HTTP2:              &c,
-		DisableCompression: true,
-		// Only ever the connection NewClientConn was given: never a dial
-		// of its own, never a proxy.
-		Proxy: nil,
-		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			tc, ok := ctx.Value(preDialed{}).(net.Conn)
-			if !ok {
-				return nil, errors.New("h2conn: no connection to wrap")
-			}
-			return tc, nil
+	c2 := conf
+	dialPre := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		tc, ok := ctx.Value(preDialed{}).(net.Conn)
+		if !ok {
+			return nil, errors.New("h2conn: no connection to wrap")
+		}
+		return tc, nil
+	}
+	return &Client{
+		t: &http.Transport{
+			Protocols:          h2Only(),
+			HTTP2:              &c,
+			DisableCompression: true,
+			Proxy:              nil,
+			DialTLSContext:     dialPre,
 		},
-	}}
+		plainT: &http.Transport{
+			Protocols:          h2cOnly(),
+			HTTP2:              &c2,
+			DisableCompression: true,
+			Proxy:              nil,
+			DialContext:        dialPre,
+		},
+	}
 }
 
 // NewClientConn starts an HTTP/2 client on tc, which must have negotiated
@@ -74,6 +91,18 @@ func (c *Client) NewClientConn(tc *tls.Conn) (*http.ClientConn, error) {
 	cc, err := c.t.NewClientConn(ctx, "https", tc.RemoteAddr().String())
 	if err != nil {
 		_ = tc.Close()
+		return nil, err
+	}
+	return cc, nil
+}
+
+// NewPlainClientConn starts an unencrypted HTTP/2 (h2c) client on raw.
+// raw belongs to the returned connection from then on; on an error it is closed.
+func (c *Client) NewPlainClientConn(raw net.Conn) (*http.ClientConn, error) {
+	ctx := context.WithValue(context.Background(), preDialed{}, raw)
+	cc, err := c.plainT.NewClientConn(ctx, "http", raw.RemoteAddr().String())
+	if err != nil {
+		_ = raw.Close()
 		return nil, err
 	}
 	return cc, nil

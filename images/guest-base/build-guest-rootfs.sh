@@ -31,6 +31,38 @@ RestartSec=1
 WantedBy=multi-user.target
 UNIT
 
+cat <<'NETUNIT' > "${TMP_CTX}/boxe-guest-net.service"
+[Unit]
+Description=boxe Guest point-to-point eth0 configuration
+ConditionPathExists=/sys/class/net/eth0
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -ec 'ip link set lo up; ip link set eth0 up; ip addr replace 10.200.0.2/30 dev eth0; ip route replace default via 10.200.0.1 dev eth0; ip neigh replace 10.200.0.1 lladdr 02:fc:00:00:00:01 nud permanent dev eth0; printf "nameserver 10.200.0.1\n" > /etc/resolv.conf'
+
+[Install]
+WantedBy=multi-user.target
+NETUNIT
+
+cat <<'FWDUNIT' > "${TMP_CTX}/boxe-forwarder.service"
+[Unit]
+Description=boxe Guest transparent egress forwarder
+ConditionPathExists=/sys/class/net/eth0
+After=boxe-guest-net.service
+Requires=boxe-guest-net.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/boxe forwarder --plain --egress-addr 10.200.0.1:8443
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+FWDUNIT
+
 cat <<'DOCKERFILE' > "${TMP_CTX}/Dockerfile"
 FROM --platform=linux/amd64 ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
@@ -45,10 +77,16 @@ RUN apt-get update -qq && \
       systemd-networkd-wait-online.service getty@tty1.service || true
 COPY boxe /usr/local/bin/boxe
 COPY boxe-guest-agent.service /etc/systemd/system/boxe-guest-agent.service
+COPY boxe-guest-net.service /etc/systemd/system/boxe-guest-net.service
+COPY boxe-forwarder.service /etc/systemd/system/boxe-forwarder.service
 RUN chmod 0755 /usr/local/bin/boxe && \
     mkdir -p /etc/systemd/system/multi-user.target.wants /run/boxe/bundle/rootfs && \
     ln -sf /etc/systemd/system/boxe-guest-agent.service \
-      /etc/systemd/system/multi-user.target.wants/boxe-guest-agent.service
+      /etc/systemd/system/multi-user.target.wants/boxe-guest-agent.service && \
+    ln -sf /etc/systemd/system/boxe-guest-net.service \
+      /etc/systemd/system/multi-user.target.wants/boxe-guest-net.service && \
+    ln -sf /etc/systemd/system/boxe-forwarder.service \
+      /etc/systemd/system/multi-user.target.wants/boxe-forwarder.service
 DOCKERFILE
 
 IMG_TAG="boxe-guest-rootfs:amd64"
