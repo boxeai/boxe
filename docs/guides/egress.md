@@ -137,7 +137,7 @@ kubectl apply -f coding-agent.yaml
 kubectl -n research get egresspolicy
 ```
 
-`Accepted` reports `True`, `False` (`Invalid` — uncompilable or unknown field), or `False` (`Conflict` — clashes with another policy on a running Sandbox). Policy narrowings reset affected Sandboxes' open tunnels.
+`Accepted` reports `True`, `False` (`Invalid` — uncompilable or unknown field), or `False` (`Conflict` — clashes with another policy on a running Sandbox). Policy narrowings reset affected Sandboxes' open streams.
 
 ## Recipes
 
