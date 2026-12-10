@@ -153,8 +153,7 @@
         "rootDuration",
         "rootRenewBefore",
         "intermediateDuration",
-        "intermediateRenewBefore",
-        "publishSchedule"
+        "intermediateRenewBefore"
       ],
       "properties": {
         "rootDuration": {
@@ -168,9 +167,6 @@
         },
         "intermediateRenewBefore": {
           "$ref": "#/definitions/duration"
-        },
-        "publishSchedule": {
-          "$ref": "#/definitions/nonEmpty"
         }
       }
     },

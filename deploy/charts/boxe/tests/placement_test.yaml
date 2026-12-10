@@ -1,6 +1,7 @@
 suite: where the components run
 # platform.* places every Deployment and Job.
 templates:
+- templates/boxe-ca.yaml
 - templates/boxe-controller.yaml
 - templates/boxe-credprovider-aws.yaml
 - templates/boxe-credprovider-k8s.yaml

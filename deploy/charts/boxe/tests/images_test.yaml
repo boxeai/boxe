@@ -2,6 +2,7 @@ suite: the images
 # Every boxe container comes from image.registry at image.tag with
 # image.pullPolicy; Envoy from envoy.image.
 templates: &workloads
+- templates/boxe-ca.yaml
 - templates/boxe-controller.yaml
 - templates/boxe-credprovider-aws.yaml
 - templates/boxe-credprovider-k8s.yaml

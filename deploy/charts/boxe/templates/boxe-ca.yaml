@@ -15,7 +15,7 @@
 #     expiry, and serves leaf + intermediate.
 #
 # Verifiers trust the root alone, so a renewed intermediate needs no new
-# trust and no overlap. The CronJob boxe-ca-publish (cmd/boxe ca-publish,
+# trust and no overlap. The Deployment boxe-ca-publish (cmd/boxe ca-publish,
 # internal/capublish) publishes each root, read from ca.crt of the
 # intermediate's Secret, as the CA's ClusterTrustBundle, and the Guest trust
 # bundle boxe.dev:guest-trust:primary (signer boxe.dev/guest-trust): every
@@ -122,7 +122,7 @@ rules:
   {{- range $cas }}
   - {{ .base }}-intermediate
   {{- end }}
-  verbs: [get]
+  verbs: [get, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -143,7 +143,7 @@ rules:
   verbs: [attest]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  verbs: [create, list]
+  verbs: [create, list, watch]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
   resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
@@ -155,37 +155,43 @@ metadata: {name: boxe-ca-publish}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-ca-publish}
 subjects: [{kind: ServiceAccount, name: boxe-ca-publish, namespace: boxe-system}]
 ---
-apiVersion: batch/v1
-kind: CronJob
+apiVersion: apps/v1
+kind: Deployment
 metadata: {name: boxe-ca-publish, namespace: boxe-system}
 spec:
-  schedule: {{ $ca.publishSchedule | quote }}
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 120
-  successfulJobsHistoryLimit: 1
-  failedJobsHistoryLimit: 3
-  jobTemplate:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-ca-publish}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-ca-publish}}
     spec:
-      backoffLimit: 0
-      activeDeadlineSeconds: 300
-      template:
-        metadata: {labels: {app.kubernetes.io/name: boxe-ca-publish}}
-        spec:
-          serviceAccountName: boxe-ca-publish
-          restartPolicy: Never
-          {{- include "boxe.platformPlacement" . | nindent 10 }}
-          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-          containers:
-          - name: publish
-            image: {{ include "boxe.image" . }}
-            imagePullPolicy: {{ .Values.image.pullPolicy }}
-            args: [ca-publish, --config=/etc/boxe-ca/config.json]
-            resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-            securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-            volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
-          volumes:
-          - name: config
-            configMap: {name: boxe-ca-publish}
+      serviceAccountName: boxe-ca-publish
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: publish
+        image: {{ include "boxe.image" . }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        {{- with (include "boxe.apiTimingEnv" .) }}
+        env:
+        {{- . | nindent 8 }}
+        {{- end }}
+        args:
+        - ca-publish
+        - --config=/etc/boxe-ca/config.json
+        - --watch
+        - --health-listen=:8081
+        ports:
+        - {name: health, containerPort: 8081}
+        readinessProbe:
+          httpGet: {path: /readyz, port: health}
+          periodSeconds: 5
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
+      volumes:
+      - name: config
+        configMap: {name: boxe-ca-publish}
 ---
 # boxe-ca-issuer-guard: restrict who can obtain certificates from boxe's CA
 # Issuers in boxe-system (boxe-component-ca, boxe-component-ca-intermediate,

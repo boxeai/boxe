@@ -80,7 +80,7 @@ git clone --depth 1 --branch v<version> https://github.com/boxeai/boxe.git && cd
 BOXE_CONTEXT=<your context> hack/public-roots.sh
 ```
 
-Restrict writes on signer `boxe.dev/public-roots` to platform admins; changes propagate to Guest trust bundles within a minute.
+Restrict writes on signer `boxe.dev/public-roots` to platform admins; `boxe-ca-publish` watches for changes and updates Guest trust bundles automatically.
 
 ## Install
 

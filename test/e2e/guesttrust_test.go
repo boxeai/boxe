@@ -8,9 +8,9 @@
 // later is in the bundle of a Sandbox started after the next publisher run,
 // and, with kata-qemu, in a running Guest's file within minutes; withdrawn,
 // it leaves both.
-// The negative case: with no Guest bundle (the CronJob suspended and the
-// bundle deleted), a Sandbox pod cannot mount its trust volume and never
-// starts; once the job publishes the bundle it does.
+// The negative case: with no Guest bundle (boxe-ca-publish scaled to zero
+// and the bundle deleted), a Sandbox pod cannot mount its trust volume and
+// never starts; once the Deployment scales back up it does.
 //
 // It also re-keys the interception root as the operations guide's runbook
 // for a compromised root does (its Secrets deleted, cert-manager issues a
@@ -30,7 +30,7 @@
 // TLS. Sandboxes elsewhere on the cluster whose processes loaded the old
 // root lose inspected TLS: a re-key has no overlap.
 //
-// It suspends the CronJob boxe-ca-publish and runs the job itself, so it
+// It deletes the Guest trust bundle and re-keys the interception CA, so it
 // runs alone. Needs the base image (make sandbox-base-image) and internet
 // access to example.com and Docker Hub. Namespace boxe-e2e-gtrust
 // (BOXE_E2E_KEEP=1 keeps it).
@@ -79,17 +79,15 @@ func gtBundles(t *testing.T, signer string) string {
 		fmt.Sprintf(`jsonpath={range .items[?(@.spec.signerName=="%s")]}{.spec.trustBundle}{"\n"}{end}`, signer))
 }
 
-// gtPublish runs the publisher once, from the CronJob's own template.
-func gtPublish(t *testing.T, wantOK bool) {
+// gtScalePublisher scales deployment/boxe-ca-publish and waits for it.
+func gtScalePublisher(t *testing.T, replicas int) {
 	t.Helper()
-	name := fmt.Sprintf("e2e-gtrust-%d", time.Now().UnixNano())
-	carKubectl(t, "", "-n", carSys, "create", "job", name, "--from=cronjob/boxe-ca-publish")
-	_, err := carKubectlTry("", "-n", carSys, "wait", "--for=condition=Complete", "job/"+name, "--timeout=90s")
-	logs, _ := carKubectlTry("", "-n", carSys, "logs", "job/"+name)
-	t.Logf("publisher run: %s", strings.TrimSpace(logs))
-	if wantOK && err != nil {
-		t.Fatalf("publisher run failed: %v", err)
+	carKubectl(t, "", "-n", carSys, "scale", "deployment", "boxe-ca-publish", fmt.Sprintf("--replicas=%d", replicas))
+	if replicas == 0 {
+		_, _ = carKubectlTry("", "-n", carSys, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=boxe-ca-publish", "--timeout=60s")
+		return
 	}
+	carKubectl(t, "", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 }
 
 func gtSandbox(t *testing.T, name string, wait bool) {
@@ -122,12 +120,12 @@ func gtExec(t *testing.T, sandbox, cmd string) string {
 	return carKubectl(t, "", "-n", gtNS, "exec", sandbox, "-c", "main", "--", "sh", "-c", cmd)
 }
 
-// Disruptive, runs alone: suspends the CronJob boxe-ca-publish, deletes the Guest trust bundle and re-keys the interception CA.
+// Disruptive, runs alone: deletes the Guest trust bundle and re-keys the interception CA.
 func TestGuestTrust(t *testing.T) {
-	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":true}}`)
 	t.Cleanup(func() {
 		_, _ = carKubectlTry("", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust", "--ignore-not-found")
-		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":false}}`)
+		_, _ = carKubectlTry("", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=1")
+		_, _ = carKubectlTry("", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", gtNS, "--ignore-not-found", "--wait=false")
 			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
@@ -200,7 +198,7 @@ spec:
 		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
 		t.Fatalf("SandboxClass e2e-gtrust not Accepted: %v\n%s\n%s\n%s", err, class, pods, logs)
 	}
-	gtPublish(t, true)
+	carKubectl(t, "", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 
 	t.Run("the bundle is the public roots plus the interception roots, with no init container", func(t *testing.T) {
 		gtSandbox(t, "gt-a", true)
@@ -241,11 +239,11 @@ spec:
   signerName: boxe.dev/public-roots
   trustBundle: |
 %s`, indent(ca, "    ")), "apply", "-f", "-")
-		gtPublish(t, true)
 		fp := gtFingerprints(ca)[0]
-		if !slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), fp) {
-			t.Fatal("the Guest bundle lacks the new public root after a publisher run")
-		}
+		carEventually(t, 30*time.Second, "the Guest bundle gains the new public root", func() (bool, string) {
+			got := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust"))
+			return slices.Contains(got, fp), fmt.Sprintf("%d roots", len(got))
+		})
 		gtSandbox(t, "gt-b", true)
 		if !slices.Contains(gtFingerprints(gtExec(t, "gt-b", "cat /etc/boxe/trust/ca-bundle.pem")), fp) {
 			t.Fatal("a Sandbox started after the run lacks the new public root")
@@ -257,10 +255,10 @@ spec:
 		}
 		carEventually(t, 2*time.Minute, "a running Guest's bundle gains the new public root", inRunning)
 		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust")
-		gtPublish(t, true)
-		if slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), fp) {
-			t.Fatal("the Guest bundle keeps a public root that was withdrawn")
-		}
+		carEventually(t, 30*time.Second, "the Guest bundle drops the withdrawn public root", func() (bool, string) {
+			got := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust"))
+			return !slices.Contains(got, fp), fmt.Sprintf("%d roots", len(got))
+		})
 		carEventually(t, 2*time.Minute, "a running Guest's bundle loses the withdrawn root", func() (bool, string) {
 			in, d := inRunning()
 			return !in, d
@@ -357,11 +355,11 @@ spec:
 		carEventually(t, 2*time.Minute, "cert-manager issues an intermediate from the new root", func() (bool, string) {
 			return secretCrt("boxe-egress-mitm-ca-intermediate", "ca.crt") == newRoot, ""
 		})
-		gtPublish(t, true)
-		after := pool()
-		if len(after) != 1 || after[0] == before[0] {
-			t.Fatalf("after the re-key the interception bundle holds %d roots (old one kept: %v), want only the new one", len(after), slices.Contains(after, before[0]))
-		}
+		var after []string
+		carEventually(t, 30*time.Second, "the interception bundle switches to the new root", func() (bool, string) {
+			after = pool()
+			return len(after) == 1 && after[0] != before[0], fmt.Sprintf("%v", after)
+		})
 		added := after[0]
 		if g := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")); !slices.Contains(g, added) || slices.Contains(g, before[0]) {
 			t.Fatal("the Guest bundle does not hold the new interception root alone")
@@ -414,10 +412,10 @@ spec:
 	})
 
 	t.Run("no Guest bundle, no Sandbox pod", func(t *testing.T) {
+		gtScalePublisher(t, 0)
 		t.Cleanup(func() {
-			if _, err := carKubectlTry("", "get", "clustertrustbundle", "boxe.dev:guest-trust:primary"); err != nil {
-				gtPublish(t, false)
-			}
+			_, _ = carKubectlTry("", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=1")
+			_, _ = carKubectlTry("", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 		})
 		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:guest-trust:primary")
 		gtSandbox(t, "gt-c", false)
@@ -435,7 +433,7 @@ spec:
 		if !strings.Contains(events, "matched zero ClusterTrustBundles") {
 			t.Fatalf("no FailedMount for the Guest bundle; events: %s", events)
 		}
-		gtPublish(t, true)
+		gtScalePublisher(t, 1)
 		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/gt-c", "--timeout=300s")
 	})
 }
