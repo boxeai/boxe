@@ -12,7 +12,7 @@ spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       containers:
       - name: main
         image: localhost:5001/boxe/e2e-peer:dev
@@ -24,7 +24,7 @@ spec:
         projected:
           sources:
           - podCertificate:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               keyType: ECDSAP256
               maxExpirationSeconds: 3600
               credentialBundlePath: credentialbundle.pem

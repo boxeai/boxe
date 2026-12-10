@@ -15,7 +15,7 @@
 // boxectl reads it to name a Sandbox's SPIFFE ID.
 // The Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) reads
 // it too, as its parameter object (paramRef), so the set it enforces is the
-// one boxe-node and boxe-identity check.
+// one boxe-egress and boxe-identity check.
 package installsettings
 
 import (

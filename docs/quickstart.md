@@ -53,12 +53,12 @@ go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
 [`examples/quickstart/egress-policy.yaml`](../examples/quickstart/egress-policy.yaml) allows `GET`/`HEAD` to `example.com` and `tlsPassthrough` to `www.example.org`:
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: quickstart, namespace: quickstart}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/class: quickstart}
+    matchLabels: {boxe.ai/class: quickstart}
   rules:
   - https:
       hosts: [example.com]
@@ -73,7 +73,7 @@ Evaluate it offline with the gateway's own engine:
 
 ```shell
 boxectl explain -f examples/quickstart/egress-policy.yaml -n quickstart \
-  -l boxe.dev/class=quickstart POST https://example.com/
+  -l boxe.ai/class=quickstart POST https://example.com/
 ```
 
 ```text
@@ -90,11 +90,11 @@ boxectl test examples/quickstart/egress-policy.tests.yaml
 
 ### 4. Create a Sandbox
 
-Apply [`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) (sandbox namespace `quickstart` labelled `boxe.dev/enabled: "true"`, `SandboxClass` `quickstart`, and the RBAC `use` grant) and the policy:
+Apply [`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) (sandbox namespace `quickstart` labelled `boxe.ai/enabled: "true"`, `SandboxClass` `quickstart`, and the RBAC `use` grant) and the policy:
 
 ```shell
 kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
-kubectl --context kind-boxe get sandboxclasses.boxe.boxeai.github.io quickstart
+kubectl --context kind-boxe get sandboxclasses.boxe.ai quickstart
 ```
 
 Create the Sandbox (first start pulls the image and boots a VM; [`examples/quickstart/sandbox.yaml`](../examples/quickstart/sandbox.yaml) is the YAML equivalent):
@@ -186,7 +186,7 @@ kubectl --context kind-boxe -n boxe-system rollout status deployment/boxe-credpr
 
 ### 3. The policy
 
-Test, lint, and apply [`examples/model-agent/egress-policy.yaml`](../examples/model-agent/egress-policy.yaml) (allows only `POST /v1/messages` and `/v1/messages/count_tokens` on `api.anthropic.com` with `x-api-key` replaced from `boxe-secret://k8s.boxe.dev/research/anthropic/api-key`):
+Test, lint, and apply [`examples/model-agent/egress-policy.yaml`](../examples/model-agent/egress-policy.yaml) (allows only `POST /v1/messages` and `/v1/messages/count_tokens` on `api.anthropic.com` with `x-api-key` replaced from `boxe-secret://k8s.boxe.ai/research/anthropic/api-key`):
 
 ```shell
 boxectl test examples/model-agent/egress-policy.tests.yaml

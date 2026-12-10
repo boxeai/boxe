@@ -147,7 +147,7 @@ func TestGoOIDCValidatesWithIssuerURLOnly(t *testing.T) {
 			t.Fatalf("go-oidc refused the token of key %s: %v", resp.KeyId, err)
 		}
 		var extra struct {
-			Sandbox sandboxtoken.SandboxClaim `json:"sandbox.boxe.dev"`
+			Sandbox sandboxtoken.SandboxClaim `json:"sandbox.boxe.ai"`
 		}
 		if err := idt.Claims(&extra); err != nil {
 			t.Fatal(err)
@@ -327,7 +327,7 @@ func TestServingCertificate(t *testing.T) {
 	// If an intermediate expires before its leaf (cert-manager does not cap
 	// leaf NotAfter), Problem and GetCertificate fail closed at the
 	// intermediate's expiry even while the leaf is still valid.
-	shortRoot, err := localca.NewRoot("short", localca.KeyTypeECDSAP256, 48*time.Hour, "")
+	shortRoot, err := localca.NewRoot("short", localca.KeyTypeECDSAP256, 48*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@
 // component certificate chains to the same trust bundle, so the pin is the
 // only thing that refuses it.
 //
-// From inside a Kata Guest, with the k8s.boxe.dev provider able to read the
+// From inside a Kata Guest, with the k8s.boxe.ai provider able to read the
 // Secret under either service account (the test binds the provider's
 // ClusterRole to its second one, boxe-e2e-pin-provider), it shows all four
 // pairings of what the entry pins and what the provider runs as:
@@ -18,7 +18,7 @@
 //     refusal names the provider's ID as not authorized, and the provider is
 //     never called;
 //   - a second selection, installed as the gate installs (hack/helm-deploy.sh,
-//     which replaces the immutable boxe-install) with the k8s.boxe.dev entry
+//     which replaces the immutable boxe-install) with the k8s.boxe.ai entry
 //     pinned to boxe-e2e-pin-provider, the gateway restarted to read it: the
 //     provider under its own service account is refused the same way;
 //   - the second selection, the provider under boxe-e2e-pin-provider: the
@@ -71,8 +71,8 @@ import (
 const (
 	pinNS    = "boxe-e2e-pin"
 	pinPod   = "pin-guest"
-	pinURI   = "boxe-secret://k8s.boxe.dev/" + pinNS + "/pin-token/token"
-	pinName  = "k8s.boxe.dev"
+	pinURI   = "boxe-secret://k8s.boxe.ai/" + pinNS + "/pin-token/token"
+	pinName  = "k8s.boxe.ai"
 	pinOwnSA = "boxe-credprovider-k8s"
 	// pinOtherSA is the second service account in boxe-system a provider
 	// runs as, and the second selection pins.
@@ -151,7 +151,7 @@ func pinSettings() (map[string]string, error) {
 	return m, nil
 }
 
-// pinSelection is the selection raw with the k8s.boxe.dev entry's
+// pinSelection is the selection raw with the k8s.boxe.ai entry's
 // serviceAccount set to sa, as JSON for helm --set-json, and the service
 // account raw pins it to.
 func pinSelection(t *testing.T, raw, sa string) (selection, pinned string) {
@@ -310,7 +310,7 @@ func pinEnsureOtherIDSecret(t *testing.T, td string) {
 func pinRunProviderAs(sa string) error {
 	secretName := sa + "-id"
 	patch := fmt.Sprintf(
-		`{"spec":{"template":{"spec":{"serviceAccountName":%q,"volumes":[{"name":"id","projected":{"sources":[{"secret":{"name":%q,"items":[{"key":"tls.crt","path":"tls.crt"},{"key":"tls.key","path":"tls.key"}]}},{"clusterTrustBundle":{"signerName":"boxe.dev/component-identity","labelSelector":{},"path":"ca.pem"}}]}}]}}}}`,
+		`{"spec":{"template":{"spec":{"serviceAccountName":%q,"volumes":[{"name":"id","projected":{"sources":[{"secret":{"name":%q,"items":[{"key":"tls.crt","path":"tls.crt"},{"key":"tls.key","path":"tls.key"}]}},{"clusterTrustBundle":{"signerName":"boxe.ai/component-identity","labelSelector":{},"path":"ca.pem"}}]}}]}}}}`,
 		sa, secretName,
 	)
 	for _, args := range [][]string{
@@ -360,7 +360,7 @@ func pinLogLines(t *testing.T, selector, c string, match func(map[string]any) bo
 }
 
 // pinGatewayPins waits until every running gateway pod has dialled
-// k8s.boxe.dev pinned to id, and only to id: its start-up log names the
+// k8s.boxe.ai pinned to id, and only to id: its start-up log names the
 // peer it accepts.
 func pinGatewayPins(t *testing.T, id string) {
 	t.Helper()
@@ -528,7 +528,7 @@ func TestProviderPinning(t *testing.T) {
 	// cleared once the gateway pins the shipped one again. While it is set,
 	// gateway pods may pin the second service account even after
 	// boxe-install is restored (an install that succeeded but a restart
-	// that did not), and then every k8s.boxe.dev credential is refused.
+	// that did not), and then every k8s.boxe.ai credential is refused.
 	secondInstalled := false
 
 	// Registered first, so it runs last: the provider back under its own
@@ -550,7 +550,7 @@ func TestProviderPinning(t *testing.T) {
 				t.Errorf("restarting the gateway on the shipped selection: %v", err)
 			}
 			if err := pinGatewayPinsErr(ownID); err != nil {
-				t.Errorf("THE GATEWAY MAY STILL PIN %s TO %s: every k8s.boxe.dev credential is refused until boxe-egress restarts on the shipped selection (make gate's deploy does): %v",
+				t.Errorf("THE GATEWAY MAY STILL PIN %s TO %s: every k8s.boxe.ai credential is refused until boxe-egress restarts on the shipped selection (make gate's deploy does): %v",
 					pinName, pinOtherSA, err)
 			}
 		}

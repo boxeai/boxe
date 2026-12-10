@@ -1,5 +1,5 @@
 # SandboxClass data-agent: a Guest whose AWS SDK signs with Placeholder
-# keys, paired with examples/aws/egress-policy.yaml (boxe.dev/profile: data-agent).
+# keys, paired with examples/aws/egress-policy.yaml (boxe.ai/profile: data-agent).
 # See docs/reference/credential-providers.md ("AWS setup").
 #
 # The AWS side, once (replace the placeholders in each file first):
@@ -18,7 +18,7 @@
 #
 # AWS_REGION must match the bucket's region; the Sandbox name becomes the STS
 # session name (2-64 chars). Replace localhost:5001/boxe/sandbox-base:dev outside kind.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: data-agent}
 spec:
@@ -38,14 +38,14 @@ spec:
   - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
   - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
   readyCommand: [boxe-guest-ready]
-  labels: {boxe.dev/profile: data-agent}
+  labels: {boxe.ai/profile: data-agent}
 ---
 # Members of research may make Sandboxes of class data-agent.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-data-agent, namespace: research}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [data-agent]
   verbs: [use]

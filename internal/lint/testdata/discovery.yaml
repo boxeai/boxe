@@ -1,5 +1,5 @@
 # The host-discovery recipe (architecture section 5): one warning only.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: discover, namespace: d}
 spec:

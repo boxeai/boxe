@@ -1,8 +1,8 @@
 // Package sandboxbinding maps a pod to its Sandbox, the Sandbox's identity,
 // the labels policies select on and whether it has an identity at all. It is
-// the whole of docs/dev/contracts/sandbox-binding.md: a pure function of one Pod
-// and one Sandbox, shared by boxe-node, boxe-identity and boxe-egress so they
-// all compute the same result from the same objects.
+// a pure function of one Pod and one Sandbox, shared by boxe-egress,
+// boxe-identity and boxe-controller so they all compute the same result from
+// the same objects.
 package sandboxbinding
 
 import (
@@ -49,13 +49,13 @@ const (
 	AnnotationClaimName  = "agents.x-k8s.io/claim-name"
 
 	// SelectionLabelPrefix is the only label prefix Egress Policies select on.
-	SelectionLabelPrefix = "boxe.dev/"
+	SelectionLabelPrefix = "boxe.ai/"
 	// LabelSandbox is the per-Sandbox selection label. Its value is the
 	// binding's identity name; a pod's own label of this key never counts.
-	LabelSandbox = "boxe.dev/sandbox"
+	LabelSandbox = "boxe.ai/sandbox"
 	// LabelFenced is the network-fence marker stamped on every Sandbox pod
 	// at creation; policies do not select on it.
-	LabelFenced = "boxe.dev/fenced"
+	LabelFenced = "boxe.ai/fenced"
 
 	// Version is the agent-sandbox API version boxe reads and writes, as
 	// deploy/agent-sandbox installs it.
@@ -88,7 +88,7 @@ type Binding struct {
 	IdentityName string
 	SPIFFEID     string
 
-	// Set in every state: the pod's boxe.dev/ labels, plus LabelSandbox
+	// Set in every state: the pod's boxe.ai/ labels, plus LabelSandbox
 	// when the binding has an identity (see SelectionLabels).
 	SelectionLabels map[string]string
 	NodeName        string

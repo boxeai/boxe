@@ -6,17 +6,17 @@ description: EgressPolicy CRD schema, validation rules, host/route matching, con
 
 # EgressPolicy
 
-Namespaced CRD (`boxe.boxeai.github.io/v1alpha1`, kind `EgressPolicy`, resource `egresspolicies`, category `boxe`). Defines allow-only outbound rules for selected Sandboxes in its namespace. Default-deny; multiple selecting policies union. Walkthrough: [Write an EgressPolicy](../guides/egress.md); full examples: [`examples/egress-policies/`](../../examples/egress-policies/).
+Namespaced CRD (`boxe.ai/v1alpha1`, kind `EgressPolicy`, resource `egresspolicies`, category `boxe`). Defines allow-only outbound rules for selected Sandboxes in its namespace. Default-deny; multiple selecting policies union. Walkthrough: [Write an EgressPolicy](../guides/egress.md); full examples: [`examples/egress-policies/`](../../examples/egress-policies/).
 
 ## Example
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: coding-agent, namespace: research}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/class: coding-agent}
+    matchLabels: {boxe.ai/class: coding-agent}
   enforcementMode: Enforce
   rules:
   - https:
@@ -25,7 +25,7 @@ spec:
       - {methods: [POST], paths: [/v1/messages, /v1/messages/count_tokens]}
       effects:
         replaceHeaders:
-        - {header: x-api-key, credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key}
+        - {header: x-api-key, credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key}
   - tlsPassthrough:
       hosts: [pinned.example.com]
       ports: [443]
@@ -39,7 +39,7 @@ spec:
 |---|---|---|---|
 | `spec` | object | yes | Policy specification. |
 | `status` | object | no | Written by `boxe-controller`. |
-| `spec.sandboxSelector` | label selector | yes | Matches `boxe.dev/` labels only (`boxe.dev/class`, class `labels`, derived `boxe.dev/sandbox`); `{}` matches all Sandboxes in the namespace. |
+| `spec.sandboxSelector` | label selector | yes | Matches `boxe.ai/` labels only (`boxe.ai/class`, class `labels`, derived `boxe.ai/sandbox`); `{}` matches all Sandboxes in the namespace. |
 | `spec.sandboxSelector.matchLabels` | map[string]string | no | Exact label matches. |
 | `spec.sandboxSelector.matchExpressions` | list | no | Set-based requirements (`key`, `operator`: `In`/`NotIn`/`Exists`/`DoesNotExist`, `values`). |
 | `spec.sandboxSelector.matchExpressions[].key` | string | yes | Label key. |
@@ -87,7 +87,7 @@ spec:
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.audiences`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.audiences` | []string | yes | Exactly 1 audience (1–256 printable ASCII, no spaces; `sts.amazonaws.com` refused). |
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.expirationSeconds`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.expirationSeconds` | int | yes | 300–3600 s (cached until 1/3 lifetime remains). |
 | `spec.rules[].https.effects.resignAwsSigV4` | object | no | Re-signs AWS SigV4 requests (`https` only). |
-| `spec.rules[].https.effects.resignAwsSigV4.credentialUri` | string | yes | `boxe-secret://aws.boxe.dev/role/<ARN>` or `boxe-secret://k8s.boxe.dev/<ns>/<secret>`. |
+| `spec.rules[].https.effects.resignAwsSigV4.credentialUri` | string | yes | `boxe-secret://aws.boxe.ai/role/<ARN>` or `boxe-secret://k8s.boxe.ai/<ns>/<secret>`. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint` | object | no | Fixed `(region, service)` scope for non-AWS endpoints. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint.region` | string | yes | 1–64 `[a-z0-9-]`. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint.service` | string | yes | 1–64 `[a-z0-9-]`. |

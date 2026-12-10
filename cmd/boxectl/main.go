@@ -6,7 +6,7 @@
 // applied.
 //
 // Cluster clients are built only when a cluster-facing command runs
-// (docs/dev/design-decisions.md, "Client-side boxectl").
+// (docs/dev/design-decisions.md, "Client-side `boxectl`").
 package main
 
 import (

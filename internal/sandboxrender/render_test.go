@@ -29,7 +29,7 @@ func agentClass() *v1alpha1.SandboxClass {
 			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "1Gi"},
 				Max: &v1alpha1.ResourcesMax{CPU: q("4"), Memory: q("8Gi")}},
 			Env:    []v1alpha1.EnvVar{{Name: "BOXE_DOCKER", Value: "off"}},
-			Labels: map[string]v1alpha1.LabelValue{"boxe.dev/profile": "coding"},
+			Labels: map[string]v1alpha1.LabelValue{"boxe.ai/profile": "coding"},
 		}}
 }
 
@@ -137,7 +137,7 @@ func TestFixedRules(t *testing.T) {
 		if m.ReadinessProbe != nil && m.ReadinessProbe.Exec == nil {
 			t.Errorf("%s: a non-exec probe", c.Name)
 		}
-		if p.Labels[LabelClass] != c.Name || p.Labels["boxe.dev/profile"] != "coding" {
+		if p.Labels[LabelClass] != c.Name || p.Labels["boxe.ai/profile"] != "coding" {
 			t.Errorf("%s: labels %v", c.Name, p.Labels)
 		}
 		// The trust bundle comes straight from two ClusterTrustBundles,
@@ -332,9 +332,9 @@ func TestValidateClass(t *testing.T) {
 		"star not alone":              {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"*", "x/"} }), "only entry"},
 		"tagged allowed entry":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"x/y:1"} }), "neither a repository"},
 		"max below default":           {mut(func(s *v1alpha1.SandboxClassSpec) { s.Resources.Max.CPU = q("500m") }), "below the default"},
-		"label outside boxe.dev":      {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.dev/"},
-		"label boxe.dev/class":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.dev/class": "x"} }), "boxe sets it"},
-		"label boxe.dev/sandbox":      {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.dev/sandbox": "x"} }), "boxe sets it"},
+		"label outside boxe.ai":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.ai/"},
+		"label boxe.ai/class":         {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/class": "x"} }), "boxe sets it"},
+		"label boxe.ai/sandbox":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/sandbox": "x"} }), "boxe sets it"},
 		"trust env":                   {mut(func(s *v1alpha1.SandboxClassSpec) { s.Env = []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE"}} }), "boxe sets it"},
 		"caps not at Root": {mut(func(s *v1alpha1.SandboxClassSpec) {
 			s.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityPrivileged, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN"}}

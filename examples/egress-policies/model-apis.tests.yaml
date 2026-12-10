@@ -7,18 +7,18 @@ namespace: research
 
 tests:
 - name: inference endpoints across Anthropic, OpenAI, and Gemini
-  labels: {boxe.dev/profile: model-agent}
+  labels: {boxe.ai/profile: model-agent}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     policy: model-apis
     rule: 0
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   - request: POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
     rule: 0
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   - request: POST https://api.openai.com/v1/responses
     rule: 1
-    credential: authorization=boxe-secret://k8s.boxe.dev/research/openai/api-key
+    credential: authorization=boxe-secret://k8s.boxe.ai/research/openai/api-key
   - request: POST https://api.openai.com/v1/chat/completions
     rule: 1
   - request: POST https://api.openai.com/v1/embeddings
@@ -26,7 +26,7 @@ tests:
   - request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent
     rule: 2
     template: /v1beta/models/*
-    credential: x-goog-api-key=boxe-secret://k8s.boxe.dev/research/gemini/api-key
+    credential: x-goog-api-key=boxe-secret://k8s.boxe.ai/research/gemini/api-key
   deny:
   # Model listing, file management, and non-POST methods are refused without keys.
   - request: GET https://api.anthropic.com/v1/models
@@ -54,7 +54,7 @@ tests:
     reason: NoMatchingRule
 
 - name: unselected profile gets no egress
-  labels: {boxe.dev/profile: web}
+  labels: {boxe.ai/profile: web}
   deny:
   - request: POST https://api.anthropic.com/v1/messages
     reason: NoPolicy

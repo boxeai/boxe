@@ -53,7 +53,7 @@ current-context: c
 		{"help"},
 		append([]string{"test"}, tests...),
 		{"lint", "-f", examples},
-		{"explain", "-f", examples, "-n", "default", "-l", "boxe.dev/profile=coding", "GET", "https://example.com/"},
+		{"explain", "-f", examples, "-n", "default", "-l", "boxe.ai/profile=coding", "GET", "https://example.com/"},
 		{"explain", "-f", examples, "TLS", "example.com"},
 	} {
 		var out, errOut bytes.Buffer

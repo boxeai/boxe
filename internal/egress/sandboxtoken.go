@@ -20,8 +20,8 @@ import (
 )
 
 // TokenMinter is the MintSandboxToken half of
-// identityv1.IdentityServiceClient (docs/dev/contracts/sandbox-token.md):
-// boxe-egress is one of the two components allowed to mint.
+// identityv1.IdentityServiceClient: boxe-egress is one of the two components
+// allowed to mint.
 type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
@@ -43,7 +43,7 @@ var errNoMinter = status.Error(codes.Unavailable, "no token minter configured")
 
 // identityErrorDomain is the google.rpc.ErrorInfo domain of boxe-identity's
 // refusals.
-const identityErrorDomain = "identity.boxe.dev"
+const identityErrorDomain = "identity.boxe.ai"
 
 // Gateway-side Sandbox Token failures in credential.failure, beside
 // boxe-identity's FailureReason names.
@@ -53,8 +53,8 @@ const (
 )
 
 // TokenRequest names the Sandbox a token is minted for, every field from
-// the tunnel's verified Sandbox Certificate (as for awsSigV4), and the
-// rule's audience.
+// the identity the CONNECT stream was authenticated with (as for
+// resignAwsSigV4), and the rule's audience.
 type TokenRequest struct {
 	Namespace, SandboxName, SandboxUID string
 	// SPIFFEID and ClaimUID are what the token must name; a token naming

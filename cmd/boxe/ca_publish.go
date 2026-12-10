@@ -21,7 +21,6 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("ca-publish", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	config := fs.String("config", "/etc/boxe-ca/config.json", "publisher configuration (JSON): namespace and the CAs with their intermediate Secrets")
-	only := fs.String("ca", "", "publish only this CA (default: every CA in the configuration)")
 	_ = fs.Parse(args)
 
 	cfg, err := capublish.LoadConfig(*config)
@@ -41,5 +40,5 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	return capublish.Publish(ctx, cs, cfg, *only, time.Now(), log)
+	return capublish.Publish(ctx, cs, cfg, time.Now(), log)
 }

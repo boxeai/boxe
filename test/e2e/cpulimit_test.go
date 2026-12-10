@@ -132,7 +132,7 @@ func TestSandboxCPULimit(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", clNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "cl-agent", "cl-priv", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.ai", "cl-agent", "cl-priv", "--ignore-not-found")
 	})
 	e2eCreateSandboxNS(t, clNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/cpulimit/objects.yaml"); err != nil {
@@ -140,7 +140,7 @@ func TestSandboxCPULimit(t *testing.T) {
 	}
 	for _, c := range []string{"cl-agent", "cl-priv"} {
 		crEventually(t, time.Minute, "class "+c+" Accepted", func() bool {
-			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.ai", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 			return strings.TrimSpace(out) == "True"
 		})
 	}

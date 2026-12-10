@@ -32,6 +32,6 @@ tests:
   - failedTemplate: {errorPattern: "stsEndpoint"}
 - it: refuses an unknown Credential Provider key
   set:
-    settings.credentialProviders: [{name: k8s.boxe.dev, url: x}]
+    settings.credentialProviders: [{name: k8s.boxe.ai, url: x}]
   asserts:
   - failedTemplate: {errorPattern: "credentialProviders"}

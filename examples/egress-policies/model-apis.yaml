@@ -4,14 +4,14 @@
 #
 #   boxectl test examples/egress-policies/model-apis.tests.yaml
 #   kubectl apply -f examples/egress-policies/model-apis.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: model-apis
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: model-agent}
+    matchLabels: {boxe.ai/profile: model-agent}
   rules:
   # Anthropic Messages API
   - https:
@@ -22,7 +22,7 @@ spec:
       effects:
         replaceHeaders:
         - header: x-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   # OpenAI Responses, Chat Completions, and Embeddings
   - https:
       hosts: [api.openai.com]
@@ -33,7 +33,7 @@ spec:
         replaceHeaders:
         - header: Authorization
           prefix: "Bearer "
-          credentialUri: boxe-secret://k8s.boxe.dev/research/openai/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/openai/api-key
   # Google Gemini generateContent / streamGenerateContent
   - https:
       hosts: [generativelanguage.googleapis.com]
@@ -43,4 +43,4 @@ spec:
       effects:
         replaceHeaders:
         - header: x-goog-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/gemini/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/gemini/api-key

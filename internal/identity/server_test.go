@@ -27,18 +27,18 @@ import (
 )
 
 const (
-	td             = "boxe.local"
-	installN       = "boxe-system"
-	ns             = "research"
-	podName        = "sbx-1"
-	second         = "build-7"
-	podUID         = "11111111-2222-3333-4444-555555555555"
-	sbxUID         = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	claimNm        = "alice-1"
-	claimUID       = "cccccccc-dddd-eeee-ffff-000000000000"
-	secondClaimUID = "99999999-8888-7777-6666-555555555555"
-	myNode         = "boxe-worker"
-	nodeID         = "spiffe://boxe.local/ns/boxe-system/sa/boxe-node"
+	td               = "boxe.local"
+	installN         = "boxe-system"
+	ns               = "research"
+	podName          = "sbx-1"
+	second           = "build-7"
+	podUID           = "11111111-2222-3333-4444-555555555555"
+	sbxUID           = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	claimNm          = "alice-1"
+	claimUID         = "cccccccc-dddd-eeee-ffff-000000000000"
+	secondClaimUID   = "99999999-8888-7777-6666-555555555555"
+	myNode           = "boxe-worker"
+	otherComponentID = "spiffe://boxe.local/ns/boxe-system/sa/boxe-controller"
 )
 
 var (

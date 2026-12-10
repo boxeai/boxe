@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish the public roots that Guests trust next to the boxe MITM root, as
-# ClusterTrustBundle boxe.dev:public-roots:mozilla (signer boxe.dev/public-roots).
+# ClusterTrustBundle boxe.ai:public-roots:mozilla (signer boxe.ai/public-roots).
 #
 # Source: Mozilla's NSS root set as extracted by the curl project
 # (https://curl.se/docs/caextract.html), pinned by date and SHA-256 below.
@@ -32,15 +32,15 @@ echo "${CACERT_SHA256}  $tmp/cacert.pem" | shasum -a 256 -c - >/dev/null || {
 apiVersion: certificates.k8s.io/v1
 kind: ClusterTrustBundle
 metadata:
-  name: boxe.dev:public-roots:mozilla
+  name: boxe.ai:public-roots:mozilla
   labels:
     app.kubernetes.io/part-of: boxe
-    boxe.dev/trust-bundle: public-roots
+    boxe.ai/trust-bundle: public-roots
   annotations:
-    boxe.dev/source: https://curl.se/ca/cacert-${CACERT_DATE}.pem
-    boxe.dev/source-sha256: ${CACERT_SHA256}
+    boxe.ai/source: https://curl.se/ca/cacert-${CACERT_DATE}.pem
+    boxe.ai/source-sha256: ${CACERT_SHA256}
 spec:
-  signerName: boxe.dev/public-roots
+  signerName: boxe.ai/public-roots
   trustBundle: |
 EOF
   awk '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/ { print "    " $0 }' "$tmp/cacert.pem"

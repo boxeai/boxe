@@ -5,7 +5,7 @@
 # boxe-e2e-cred-gateway stands in for the Egress Gateway: it runs in the
 # install namespace under the boxe-egress service account, so its component
 # certificate carries spiffe://boxe.local/ns/boxe-system/sa/boxe-egress.
-# It carries boxe.dev/credential-client, which the provider's NetworkPolicy
+# It carries boxe.ai/credential-client, which the provider's NetworkPolicy
 # requires. intruder runs in the sandbox namespace under another service account
 # without the label: the NetworkPolicy keeps it from connecting.
 # boxe-e2e-cred-intruder has the label in boxe-system but its own service
@@ -15,11 +15,11 @@
 # The Secret values are test values, not credentials.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cred, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-cred, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cred-other, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-cred-other, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -67,7 +67,7 @@ stringData: {api-key: e2e-other-team}
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: boxe-e2e-cred-gateway, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.dev/credential-client: "true"}}
+metadata: {name: boxe-e2e-cred-gateway, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.ai/credential-client: "true"}}
 spec:
   serviceAccountName: boxe-egress
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
@@ -90,7 +90,7 @@ spec:
           name: boxe-egress-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem
 ---
@@ -103,7 +103,7 @@ metadata: {name: boxe-e2e-cred-intruder, namespace: boxe-system}
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: boxe-e2e-cred-intruder, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.dev/credential-client: "true"}}
+metadata: {name: boxe-e2e-cred-intruder, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.ai/credential-client: "true"}}
 spec:
   serviceAccountName: boxe-e2e-cred-intruder
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
@@ -126,7 +126,7 @@ spec:
           name: boxe-identity-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem
 ---
@@ -157,6 +157,6 @@ spec:
           name: intruder-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem

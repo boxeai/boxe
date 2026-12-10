@@ -84,7 +84,7 @@ func TestTrustBundle(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.must(nil, "make", "-C", root, "sandbox-base-image")
 	e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
-	e.mustKubectl("get", "clustertrustbundle", "boxe.dev:egress-mitm:primary")
+	e.mustKubectl("get", "clustertrustbundle", "boxe.ai:egress-mitm:primary")
 
 	_, _ = e.kubectl("delete", "ns", tbNS, "--wait=true", "--timeout=120s")
 	e2eCreateSandboxNS(t, tbNS)
@@ -113,7 +113,7 @@ func TestTrustBundle(t *testing.T) {
 		return err == nil && out == "200", out
 	})
 
-	mitm := e.mustKubectl("get", "clustertrustbundle", "boxe.dev:egress-mitm:primary", "-o", "jsonpath={.spec.trustBundle}")
+	mitm := e.mustKubectl("get", "clustertrustbundle", "boxe.ai:egress-mitm:primary", "-o", "jsonpath={.spec.trustBundle}")
 
 	t.Run("one-bundle", func(t *testing.T) {
 		bundle := g.must(t, nil, "cat "+tbBundle)

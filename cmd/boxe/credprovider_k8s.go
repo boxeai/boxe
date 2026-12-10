@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"time"
 
 	"google.golang.org/grpc"
@@ -20,22 +19,18 @@ import (
 
 	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 	"github.com/boxeai/boxe/internal/version"
 )
 
 // runCredproviderK8s serves the Kubernetes Secrets Credential Provider
-// (k8s.boxe.dev): FetchSecret and FetchAWSCredentials for static keys over
+// (k8s.boxe.ai): FetchSecret and FetchAWSCredentials for static keys over
 // mTLS gRPC to the Egress Gateway under the namespace policy.
 func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("credprovider-k8s", flag.ExitOnError)
-	ns := os.Getenv("POD_NAMESPACE")
-	if ns == "" {
-		ns = "boxe-system"
-	}
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	namespace := fs.String("namespace", ns, "install namespace: of the Egress Gateway's SPIFFE ID")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	listen := fs.String("listen", ":9443", "gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
@@ -80,11 +75,11 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 		return err
 	}
 	log.Info("namespace policy loaded", "file", *policyFile, "grants", policy.Grants())
-	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, policy, log)
+	srv, err := credprovider.NewK8sServer(*trustDomain, installsettings.Namespace, cs, policy, log)
 	if err != nil {
 		return err
 	}
-	gw, _ := credprovider.GatewayID(*trustDomain, *namespace)
+	gw, _ := credprovider.GatewayID(*trustDomain, installsettings.Namespace)
 
 	gs := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(src.ServerConfig(credprovider.HandshakeAuthorizer(*trustDomain)))),

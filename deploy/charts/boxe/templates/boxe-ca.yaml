@@ -18,7 +18,7 @@
 # trust and no overlap. The CronJob boxe-ca-publish (cmd/boxe ca-publish,
 # internal/capublish) publishes each root, read from ca.crt of the
 # intermediate's Secret, as the CA's ClusterTrustBundle, and the Guest trust
-# bundle boxe.dev:guest-trust:primary (signer boxe.dev/guest-trust): every
+# bundle boxe.ai:guest-trust:primary (signer boxe.ai/guest-trust): every
 # ClusterTrustBundle of the admins' public-roots signer plus the interception
 # root. Every Sandbox pod mounts it as /etc/boxe/trust/ca-bundle.pem.
 # Without public roots it never publishes one: an existing one keeps its
@@ -54,7 +54,7 @@ spec:
   subject: {organizations: [boxe]}
   secretName: {{ .base }}-root
   secretTemplate:
-    labels: {app.kubernetes.io/part-of: boxe, boxe.dev/ca-root: {{ .name }}}
+    labels: {app.kubernetes.io/part-of: boxe, boxe.ai/ca-root: {{ .name }}}
   duration: {{ $ca.rootDuration }}
   renewBefore: {{ $ca.rootRenewBefore }}
   # A renewal keeps the key and subject: chains keep verifying.
@@ -77,7 +77,7 @@ spec:
   subject: {organizations: [boxe]}
   secretName: {{ .base }}-intermediate
   secretTemplate:
-    labels: {app.kubernetes.io/part-of: boxe, boxe.dev/ca-intermediate: {{ .name }}}
+    labels: {app.kubernetes.io/part-of: boxe, boxe.ai/ca-intermediate: {{ .name }}}
   duration: {{ $ca.intermediateDuration }}
   renewBefore: {{ $ca.intermediateRenewBefore }}
   privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
@@ -139,14 +139,14 @@ metadata: {name: boxe-ca-publish}
 rules:
 - apiGroups: [certificates.k8s.io]
   resources: [signers]
-  resourceNames: [boxe.dev/component-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]
+  resourceNames: [boxe.ai/component-identity, boxe.ai/egress-mitm, boxe.ai/guest-trust]
   verbs: [attest]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
   verbs: [create, list]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
+  resourceNames: ["boxe.ai:component-identity:primary", "boxe.ai:egress-mitm:primary", "boxe.ai:guest-trust:primary"]
   verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

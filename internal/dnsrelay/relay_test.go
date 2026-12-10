@@ -212,7 +212,7 @@ func testBinding() sandboxbinding.Binding {
 		ClaimUID:        "claim-uid",
 		IdentityName:    "alice",
 		SPIFFEID:        "spiffe://boxe.local/ns/team/sandbox/alice",
-		SelectionLabels: map[string]string{"boxe.dev/sandbox": "alice"},
+		SelectionLabels: map[string]string{"boxe.ai/sandbox": "alice"},
 	}
 }
 
@@ -301,11 +301,7 @@ func TestRelayMalformedAndRefused(t *testing.T) {
 	}
 }
 
-func TestParseAndResolvConfUpstreams(t *testing.T) {
-	ups, err := ParseUpstreams("10.96.0.10, 1.1.1.1:5353")
-	if err != nil || len(ups) != 2 || ups[0] != netip.MustParseAddrPort("10.96.0.10:53") || ups[1] != netip.MustParseAddrPort("1.1.1.1:5353") {
-		t.Fatalf("ParseUpstreams: %v %v", ups, err)
-	}
+func TestResolvConfUpstreams(t *testing.T) {
 	rc := ResolvConfUpstreams(strings.NewReader("# comment\nnameserver 10.96.0.10\nnameserver ::1\nnameserver 8.8.8.8\n"))
 	if len(rc) != 2 || rc[0] != netip.MustParseAddrPort("10.96.0.10:53") || rc[1] != netip.MustParseAddrPort("8.8.8.8:53") {
 		t.Fatalf("ResolvConfUpstreams: %v", rc)

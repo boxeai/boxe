@@ -16,7 +16,7 @@ tests:
       value:
         trustDomain: boxe.local
         sandboxRuntimeClasses: kata-qemu
-        credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+        credentialProviders: '[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]'
 - it: publishes the values set
   documentSelector: {path: metadata.name, value: boxe-install}
   set:

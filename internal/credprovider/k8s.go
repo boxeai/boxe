@@ -24,7 +24,7 @@ import (
 const secretReadTimeout = 3 * time.Second
 
 // K8sServer implements boxe.credprovider.v1.CredentialProviderService over
-// Kubernetes Secrets, for URIs of provider k8s.boxe.dev: FetchSecret for
+// Kubernetes Secrets, for URIs of provider k8s.boxe.ai: FetchSecret for
 // <namespace>/<secret>/<key>, FetchAWSCredentials for static AWS keys at
 // <namespace>/<secret>. Access is the namespace policy's, as Agent
 // Substrate's: a Sandbox namespace may read the Secrets of the namespaces
@@ -160,7 +160,7 @@ func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRe
 	return v, sec.ResourceVersion, nil
 }
 
-// FetchAWSCredentials serves static AWS keys: a k8s.boxe.dev URI
+// FetchAWSCredentials serves static AWS keys: a k8s.boxe.ai URI
 // <namespace>/<secret> naming a Secret with the fixed keys AWS_ACCESS_KEY_ID
 // and AWS_SECRET_ACCESS_KEY, under the same caller check and namespace policy as
 // FetchSecret. Read afresh on every call, never cached.

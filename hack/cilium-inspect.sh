@@ -16,7 +16,7 @@ CTX="${CTX:-kind-boxe}"
 K="kubectl --context $CTX"
 
 date -u +%FT%TZ
-for node in $($K get nodes -l boxe.dev/sandbox-node=true -o jsonpath='{.items[*].metadata.name}'); do
+for node in $($K get nodes -l boxe.ai/sandbox-node=true -o jsonpath='{.items[*].metadata.name}'); do
   echo "== $node"
   echo "taints $node $($K get node "$node" -o jsonpath='{range .spec.taints[*]}{.key}:{.effect} {end}')"
   # ip -o puts a link's alias (its ifalias) on its own line.

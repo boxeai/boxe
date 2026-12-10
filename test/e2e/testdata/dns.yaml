@@ -8,12 +8,12 @@ metadata: {name: dns-guest, namespace: boxe-e2e-dns}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: dns-e2e}}
+    metadata: {labels: {boxe.ai/profile: dns-e2e}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - name: c
@@ -40,12 +40,12 @@ metadata: {name: dns-docker, namespace: boxe-e2e-dns}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: dns-e2e}}
+    metadata: {labels: {boxe.ai/profile: dns-e2e}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - name: docker
@@ -68,11 +68,11 @@ kind: SandboxClaim
 metadata: {name: dns-docker, namespace: boxe-e2e-dns}
 spec: {warmPoolRef: {name: dns-docker}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: dns-e2e, namespace: boxe-e2e-dns}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: dns-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: dns-e2e}}
   rules:
   - https:
       hosts: [kubernetes.default.svc.cluster.local]

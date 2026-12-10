@@ -1,6 +1,6 @@
 # Schema errors: an unknown field, two kinds in one rule, a reserved header,
 # a bad prefix, an http credential without the opt-in, a bad host.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: broken, namespace: v}
 spec:
@@ -12,17 +12,17 @@ spec:
   - https:
       hosts: [b.example.net]
       effects:
-        replaceHeaders: [{header: Host, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.dev/v/b/k"}]
+        replaceHeaders: [{header: Host, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.ai/v/b/k"}]
   - http:
       hosts: [c.example.net]
       effects:
-        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/v/c/k"}]
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.ai/v/c/k"}]
   - https:
       hosts: [10.0.0.1]
 ---
 # Passes the schema, which does not enumerate selector operators; the
 # compiler cannot parse the selector.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: badselector, namespace: v}
 spec:

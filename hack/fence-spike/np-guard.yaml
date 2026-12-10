@@ -6,7 +6,7 @@ metadata: {name: spike-netpol-writers}
 spec:
   failurePolicy: Fail
   matchConstraints:
-    namespaceSelector: {matchLabels: {boxe.dev/enabled: "true"}}
+    namespaceSelector: {matchLabels: {boxe.ai/enabled: "true"}}
     resourceRules:
     - {apiGroups: [networking.k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
     - {apiGroups: [cilium.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [ciliumnetworkpolicies]}

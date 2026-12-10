@@ -102,14 +102,14 @@ func carCurl(sandbox string) string {
 
 func carSandbox(t *testing.T, name string) {
 	t.Helper()
-	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
+	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.ai/v1alpha1
 kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
   className: e2e-carot
   args: [sleep, infinity]
 `, name, carNS), "apply", "-f", "-")
-	carKubectl(t, "", "-n", carNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/"+name, "--timeout=300s")
+	carKubectl(t, "", "-n", carNS, "wait", "--for=condition=Ready", "sandbox.boxe.ai/"+name, "--timeout=300s")
 	carEventually(t, 2*time.Minute, name+" reaches example.com", func() (bool, string) {
 		code := carCurl(name)
 		return code == "200", code
@@ -196,7 +196,7 @@ func TestCARotation(t *testing.T) {
 		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":false}}`)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", carNS, "--ignore-not-found", "--wait=false")
-			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-carot", "--ignore-not-found")
+			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.ai", "e2e-carot", "--ignore-not-found")
 		}
 	})
 
@@ -219,9 +219,9 @@ func TestCARotation(t *testing.T) {
 	e2eCreateSandboxNS(t, carNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: %[1]s, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: e2e-carot}
 spec:
@@ -234,7 +234,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-e2e-carot, namespace: %[1]s}
 rules:
-- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-carot], verbs: [use]}
+- {apiGroups: [boxe.ai], resources: [sandboxclasses], resourceNames: [e2e-carot], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -242,11 +242,11 @@ metadata: {name: use-e2e-carot, namespace: %[1]s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-e2e-carot}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: e2e-carot, namespace: %[1]s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/class: e2e-carot}}
+  sandboxSelector: {matchLabels: {boxe.ai/class: e2e-carot}}
   rules:
   - https:
       hosts: [example.com]
@@ -254,7 +254,7 @@ spec:
 `, carNS), "apply", "-f", "-")
 
 	bundles := map[string]string{}
-	for _, b := range []string{"boxe.dev:component-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"} {
+	for _, b := range []string{"boxe.ai:component-identity:primary", "boxe.ai:egress-mitm:primary", "boxe.ai:guest-trust:primary"} {
 		bundles[b] = carBundle(t, b)
 	}
 

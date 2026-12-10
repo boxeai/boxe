@@ -30,7 +30,7 @@ tests:
       any: true
   - lengthEqual:
       path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      count: 13
+      count: 12
 - it: passes the freshness timings to boxe-egress's processor
   template: templates/boxe-egress.yaml
   documentSelector: {path: kind, value: Deployment}
@@ -48,4 +48,4 @@ tests:
       content: "-heartbeat-timeout=2s"
   - lengthEqual:
       path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      count: 16
+      count: 15

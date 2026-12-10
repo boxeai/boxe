@@ -13,7 +13,7 @@ spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
@@ -41,7 +41,7 @@ spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}

@@ -316,8 +316,8 @@ func fetch(args []string) (*fetchResult, error) {
 	sandbox := fs.String("sandbox", "", "Sandbox SPIFFE ID")
 	name := fs.String("sandbox-name", "", "")
 	uid := fs.String("sandbox-uid", "", "")
-	role := fs.String("role-arn", "", "a role: the URI boxe-secret://aws.boxe.dev/role/<arn>")
-	secretNS := fs.String("secret-namespace", "", "static keys: the URI boxe-secret://k8s.boxe.dev/<namespace>/<name>")
+	role := fs.String("role-arn", "", "a role: the URI boxe-secret://aws.boxe.ai/role/<arn>")
+	secretNS := fs.String("secret-namespace", "", "static keys: the URI boxe-secret://k8s.boxe.ai/<namespace>/<name>")
 	secretName := fs.String("secret-name", "", "static keys")
 	rawURI := fs.String("uri", "", "the credential URI as is (overrides --role-arn and --secret-*)")
 	verify := fs.String("verify-endpoint", "", "if set, call STS GetCallerIdentity here with the credentials")
@@ -331,16 +331,16 @@ func fetch(args []string) (*fetchResult, error) {
 	}
 	uri := *rawURI
 	if uri == "" && *role != "" {
-		uri = "boxe-secret://aws.boxe.dev/role/" + *role
+		uri = "boxe-secret://aws.boxe.ai/role/" + *role
 	} else if uri == "" {
-		uri = "boxe-secret://k8s.boxe.dev/" + *secretNS + "/" + *secretName
+		uri = "boxe-secret://k8s.boxe.ai/" + *secretNS + "/" + *secretName
 	}
 	// Static keys are the k8s provider's.
 	serverID, err := credprovider.AWSServerID(*td, "boxe-system")
 	defaultAddr := "boxe-credprovider-aws.boxe-system.svc:9443"
 	// The server is pinned by the address when one is given (to send a URI
 	// to the provider of the other kind), else by the URI's provider.
-	if (*addr == "" && strings.HasPrefix(uri, "boxe-secret://k8s.boxe.dev/")) || strings.HasPrefix(*addr, "boxe-credprovider-k8s.") {
+	if (*addr == "" && strings.HasPrefix(uri, "boxe-secret://k8s.boxe.ai/")) || strings.HasPrefix(*addr, "boxe-credprovider-k8s.") {
 		serverID, err = credprovider.ServerID(*td, "boxe-system")
 		defaultAddr = "boxe-credprovider-k8s.boxe-system.svc:9443"
 	}

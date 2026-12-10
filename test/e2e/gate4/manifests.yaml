@@ -18,12 +18,12 @@ metadata: {name: g4-a, namespace: boxe-e2e-gate4}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-g4-flood}}
+    metadata: {labels: {boxe.ai/profile: e2e-g4-flood}}
     spec:
       runtimeClassName: kata-qemu
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -43,7 +43,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
@@ -62,12 +62,12 @@ metadata: {name: G4_B, namespace: boxe-e2e-gate4}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-g4-target}}
+    metadata: {labels: {boxe.ai/profile: e2e-g4-target}}
     spec:
       runtimeClassName: kata-qemu
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -87,7 +87,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
@@ -106,12 +106,12 @@ metadata: {name: g4-c, namespace: boxe-e2e-gate4}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-g4-caller}}
+    metadata: {labels: {boxe.ai/profile: e2e-g4-caller}}
     spec:
       runtimeClassName: kata-qemu
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -131,7 +131,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
@@ -182,7 +182,7 @@ spec:
 # The Sandboxes need no egress; this policy only makes their Tunnels' refusals
 # the gateway's 403 not_covered (with no policy at all, the Egress Gateway
 # resets the connection).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g4-all, namespace: boxe-e2e-gate4}
 spec:

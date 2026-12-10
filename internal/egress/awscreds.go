@@ -30,14 +30,14 @@ func CheckAWSCredentialTimeout(d time.Duration) error {
 }
 
 // AWSRequest is what the gateway asks the aws provider for: the rule's
-// reference and the Sandbox, every Sandbox field taken from the verified
-// Sandbox Certificate of the tunnel the request came in on, never
-// from anything the Guest sent.
+// reference and the Sandbox, every Sandbox field taken from the identity
+// the Egress Gateway authenticated the CONNECT stream with, never from
+// anything the Guest sent.
 type AWSRequest struct {
 	// URI is the allowing rule's resignAwsSigV4 credentialUri.
 	URI string
-	// SandboxSPIFFEID, SandboxName and SandboxUID come from the identity
-	// extension of the tunnel's Sandbox Certificate.
+	// SandboxSPIFFEID, SandboxName and SandboxUID are the authenticated
+	// Sandbox's.
 	SandboxSPIFFEID, SandboxName, SandboxUID string
 }
 

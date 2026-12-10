@@ -4,7 +4,7 @@ metadata: {name: boxe-system}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: team-a, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: team-a, labels: {boxe.ai/enabled: "true"}}
 ---
 # Stand-in Egress Gateway: listens on 8443 (allowed) and 8080 (should not be reachable).
 apiVersion: v1

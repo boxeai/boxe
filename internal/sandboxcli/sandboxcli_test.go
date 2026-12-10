@@ -86,8 +86,8 @@ func TestCreateFlagSet(t *testing.T) {
 	// is a usage error.
 	w := newWorld(t, standard(t))
 	for _, args := range [][]string{
-		{"create", "x", "--class", "coding", "-l", "boxe.dev/profile=admin"},
-		{"create", "x", "--class", "coding", "--labels", "boxe.dev/profile=admin"},
+		{"create", "x", "--class", "coding", "-l", "boxe.ai/profile=admin"},
+		{"create", "x", "--class", "coding", "--labels", "boxe.ai/profile=admin"},
 		{"create", "x", "--class", "coding", "--policy", "admin"},
 		{"create", "x", "--class", "coding", "--port", "8080"},
 		{"create", "x", "--template", "coding"},
@@ -122,8 +122,7 @@ func fakeController(w *world, st *v1alpha1.SandboxStatus, created **unstructured
 }
 
 // create writes a boxe Sandbox naming only the class: no labels, no
-// annotations (the creator stamp is the API server's), no pod metadata,
-// and never a claim.
+// annotations, no pod metadata, and never a claim.
 func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 	w := newWorld(t, standard(t))
 	st := readyStatus(t)
@@ -141,7 +140,7 @@ func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 		t.Fatal("no Sandbox created")
 	}
 	want := map[string]any{
-		"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox",
+		"apiVersion": "boxe.ai/v1alpha1", "kind": "Sandbox",
 		"metadata": map[string]any{"name": "x", "namespace": testNS},
 		"spec":     map[string]any{"className": "coding"},
 	}
@@ -276,8 +275,8 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" {
 		t.Errorf("identity %s", s.SPIFFEID)
 	}
-	if len(s.Labels) != 2 || s.Labels["boxe.dev/profile"] != "coding" || s.Labels["boxe.dev/sandbox"] != testClaim {
-		t.Errorf("selection labels %v (only boxe.dev/ keys count, plus boxe.dev/sandbox from the binding)", s.Labels)
+	if len(s.Labels) != 2 || s.Labels["boxe.ai/profile"] != "coding" || s.Labels["boxe.ai/sandbox"] != testClaim {
+		t.Errorf("selection labels %v (only boxe.ai/ keys count, plus boxe.ai/sandbox from the binding)", s.Labels)
 	}
 	if len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" {
 		t.Errorf("egress %+v", s.EgressPolicies)
@@ -287,7 +286,7 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 // get warns when no EgressPolicy selects the Sandbox.
 func TestWarnNoEgressPolicy(t *testing.T) {
 	w := newWorld(t, standard(t))
-	w.setEgress(egressPol("coding", map[string]string{"boxe.dev/profile": "other"}, acceptedCond(metav1.ConditionTrue, "Accepted", "", 1)))
+	w.setEgress(egressPol("coding", map[string]string{"boxe.ai/profile": "other"}, acceptedCond(metav1.ConditionTrue, "Accepted", "", 1)))
 	s := getSummary(t, w)
 	if !hasWarning(s, warnNoEgress) || len(s.EgressPolicies) != 0 {
 		t.Fatalf("warnings %v egress %v", s.Warnings, s.EgressPolicies)
@@ -350,17 +349,17 @@ func TestWarnNotBound(t *testing.T) {
 	if len(s.EgressPolicies) != 1 {
 		t.Fatalf("template's policies: %+v", s.EgressPolicies)
 	}
-	// And boxe.dev/sandbox is the claim's name, as the binding will make it.
-	if s.Labels["boxe.dev/sandbox"] != testClaim {
-		t.Fatalf("labels before binding %v, want boxe.dev/sandbox %s (the claim's name)", s.Labels, testClaim)
+	// And boxe.ai/sandbox is the claim's name, as the binding will make it.
+	if s.Labels["boxe.ai/sandbox"] != testClaim {
+		t.Fatalf("labels before binding %v, want boxe.ai/sandbox %s (the claim's name)", s.Labels, testClaim)
 	}
 }
 
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 	w := newWorld(t, standard(t))
-	msg := `sandboxes.boxe.boxeai.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-policy' denied request: refused`
+	msg := `sandboxes.boxe.ai "x" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-policy' denied request: refused`
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.boxeai.github.io", Kind: "Sandbox"}, "x",
+		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.ai", Kind: "Sandbox"}, "x",
 			field.ErrorList{field.Forbidden(field.NewPath("metadata"), msg)})
 	})
 	code, _, errOut := w.run("", "create", "x", "--class", "coding")
@@ -372,7 +371,7 @@ func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 			errorString(`User "bob" cannot create resource "sandboxes"`))
 	})
 	code, _, errOut = w.run("", "create", "x", "--class", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.boxeai.github.io) in research") {
+	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.ai) in research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
@@ -526,7 +525,7 @@ func TestExecRefusesAnUnboundSandbox(t *testing.T) {
 }
 
 // classes lists the classes the user may use here (SelfSubjectAccessReview
-// on verb use), each with the policies its labels and boxe.dev/class get.
+// on verb use), each with the policies its labels and boxe.ai/class get.
 func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 	o := standard(t)
 	o.dyn = append(o.dyn, classObj("bare", "bare"), classObj("forbidden", "coding"))
@@ -558,7 +557,7 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 		t.Errorf("bare %+v", bare)
 	}
 	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.Warnings) != 0 ||
-		cod.Labels["boxe.dev/class"] != "coding" || cod.Level != "NonRoot" || cod.MaxMemory != "1Gi" || cod.MaxCPU != "1" {
+		cod.Labels["boxe.ai/class"] != "coding" || cod.Level != "NonRoot" || cod.MaxMemory != "1Gi" || cod.MaxCPU != "1" {
 		t.Errorf("coding %+v", cod)
 	}
 	code, out, _ = w.run("", "classes")
@@ -636,9 +635,9 @@ var _ = corev1.PodRunning
 // it is listed for this Sandbox, as the gateway selects it.
 func TestEgressPolicyWithUnknownFieldShownInvalid(t *testing.T) {
 	w := newWorld(t, standard(t))
-	p := egressPol("typo", map[string]string{"boxe.dev/profile": "other"}, acceptedCond(metav1.ConditionTrue, "Accepted", "", 1))
+	p := egressPol("typo", map[string]string{"boxe.ai/profile": "other"}, acceptedCond(metav1.ConditionTrue, "Accepted", "", 1))
 	u := toU(t, p, v1alpha1.GroupVersion.String(), "EgressPolicy")
-	u.Object["spec"].(map[string]any)["sandboxSelector"] = map[string]any{"matchLabel": map[string]any{"boxe.dev/profile": "other"}}
+	u.Object["spec"].(map[string]any)["sandboxSelector"] = map[string]any{"matchLabel": map[string]any{"boxe.ai/profile": "other"}}
 	if _, err := w.dyn.Resource(egressGVR).Namespace(testNS).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}

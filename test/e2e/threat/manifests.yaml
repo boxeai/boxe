@@ -26,12 +26,12 @@ metadata: {name: tm-a, namespace: boxe-e2e-threat}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-tm-a}}
+    metadata: {labels: {boxe.ai/profile: e2e-tm-a}}
     spec:
       TM_RUNTIME
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: TM_AUTOMOUNT
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0

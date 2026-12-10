@@ -111,7 +111,7 @@ func (c *ConnLog) line(b []byte) {
 		return
 	}
 	switch {
-	case r.Src == "extproc_unavailable" && (r.Stage == StageConnect || r.Stage == StageRequest):
+	case r.Src == "extproc_unavailable" && r.Stage == StageRequest:
 		c.Events.Count(r.Stage, "deny", ReasonExtprocUnavailable)
 		c.count("counted")
 		return

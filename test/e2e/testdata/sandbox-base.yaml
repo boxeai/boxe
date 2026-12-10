@@ -5,30 +5,30 @@
 # the guest-ready probe). The Guest runs the boxe base image
 # (images/sandbox-base) and trusts the Egress Gateway through
 # /etc/boxe/trust/ca-bundle.pem (public roots plus the gateway's root, from
-# ClusterTrustBundle signer boxe.dev/guest-trust), with the gateway's roots
+# ClusterTrustBundle signer boxe.ai/guest-trust), with the gateway's roots
 # alone beside it as boxe-mitm.pem. It needs the public roots published
-# (hack/public-roots.sh). The pod label boxe.dev/profile: sandbox-base is
+# (hack/public-roots.sh). The pod label boxe.ai/profile: sandbox-base is
 # what the suites' policies select.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
   name: sandbox-base
 spec:
-  # boxe confines the Guest on the node; agent-sandbox's NetworkPolicy would
-  # only get in the way of the Tunnel and the DNS relay.
+  # boxe-fence confines the pod; agent-sandbox's NetworkPolicy would only get
+  # in its way.
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels:
-        boxe.dev/profile: sandbox-base
+        boxe.ai/profile: sandbox-base
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       enableServiceLinks: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       # The cluster's rule for test Sandboxes: tolerate the startup taint too.
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
+      - {key: boxe.ai/sandbox-node, operator: Exists, effect: NoSchedule}
       containers:
       - name: main
         image: localhost:5001/boxe/sandbox-base:dev
@@ -74,11 +74,11 @@ spec:
         projected:
           sources:
           - clusterTrustBundle:
-              signerName: boxe.dev/guest-trust
+              signerName: boxe.ai/guest-trust
               labelSelector: {}
               path: ca-bundle.pem
           - clusterTrustBundle:
-              signerName: boxe.dev/egress-mitm
+              signerName: boxe.ai/egress-mitm
               labelSelector: {}
               path: boxe-mitm.pem
       # Holds the ext4 image that boxe-guest-init loop-mounts at /var/lib/docker.

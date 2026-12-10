@@ -78,7 +78,7 @@ Enforcement is unaffected, but decision events are delayed or failing to write. 
 
 ## Rotation
 
-cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into `boxe.dev:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
+cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.ai/public-roots` + the MITM root into `boxe.ai:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
 
 | CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
@@ -86,7 +86,7 @@ cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPol
 | Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys | `boxe-identity-token-keys` | — | Manual CLI overlap (below) |
 
-- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.dev/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and fails the Job.
+- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.ai/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and fails the Job.
 
 ### Runbook: a compromised CA root
 

@@ -51,7 +51,7 @@ func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name 
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: namespace,
-			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/token-key-pool": name},
+			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.ai/token-key-pool": name},
 		},
 		Type: corev1.SecretTypeOpaque,
 		Data: map[string][]byte{secretKey: data},

@@ -1,22 +1,22 @@
 # Provider pinning e2e (test/e2e/pinning_test.go), namespace boxe-e2e-pin:
-# one Kata Sandbox behind the real Tunnel and boxe-egress, a policy that
-# injects one k8s.boxe.dev credential on pin-origin, and pin-plain, the same
+# one Kata Sandbox behind the real boxe-forwarder and boxe-egress, a policy that
+# injects one k8s.boxe.ai credential on pin-origin, and pin-plain, the same
 # origin with no credential, to show the gateway is serving while the
 # credential is refused. The origin logs, per request, the Authorization
 # values it received and never echoes a header back. The test creates the
 # namespace, the Secret (a random value per run) and the origin's TLS Secret.
 # The Sandbox is a template, an empty warm pool and a claim of its name;
 # the test applies this file as boxe-controller (test/e2e/backend_test.go).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: pin-main, namespace: boxe-e2e-pin}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: pin-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: pin-e2e}}
   rules:
   - https:
       hosts: [pin-origin.boxe-e2e-pin.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-pin/pin-token/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-pin/pin-token/token"}]
   - https:
       hosts: [pin-plain.boxe-e2e-pin.svc.cluster.local]
 ---
@@ -27,13 +27,13 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
-      labels: {boxe.dev/profile: pin-e2e}
+      labels: {boxe.ai/profile: pin-e2e}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: c
@@ -48,7 +48,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

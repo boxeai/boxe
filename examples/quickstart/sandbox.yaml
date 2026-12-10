@@ -3,7 +3,7 @@
 # ). Apply namespace.yaml first.
 #
 #   kubectl apply -f examples/quickstart/sandbox.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: Sandbox
 metadata: {name: demo, namespace: quickstart}
 spec:

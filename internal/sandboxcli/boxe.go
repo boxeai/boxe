@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -34,7 +33,7 @@ const (
 // summary needs, with c and summarizes it under trustDomain.
 // boxe-controller writes the boxe Sandbox's status from it
 // (internal/sandboxreconcile); boxectl reads that status.
-func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain string, _ time.Time) (Summary, error) {
+func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain string) (Summary, error) {
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
 		return Summary{}, err

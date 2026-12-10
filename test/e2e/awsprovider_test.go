@@ -20,7 +20,7 @@
 //     Sandbox as the session; a second call is served from the cache;
 //   - Sandbox awp-b in boxe-e2e-awsp-other naming the same role is refused
 //     by Floci (the trust policy's sub condition): PERMISSION_DENIED;
-//   - static keys (a k8s.boxe.dev URI, served by boxe-credprovider-k8s) in
+//   - static keys (a k8s.boxe.ai URI, served by boxe-credprovider-k8s) in
 //     a namespace its namespace policy grants are served, and
 //     GetCallerIdentity with them names the static user; another
 //     namespace's are refused before any read (PERMISSION_DENIED); a URI
@@ -234,8 +234,8 @@ func TestAWSProvider(t *testing.T) {
 
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
 	awpEventually(t, time.Minute, "the component bundle, which the issuer's certificate chains to, is published", func() bool {
-		out, err := awpTry("kubectl", "--context", awpCtx, "get", "clustertrustbundle", "boxe.dev:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
-		return err == nil && out == "boxe.dev/component-identity"
+		out, err := awpTry("kubectl", "--context", awpCtx, "get", "clustertrustbundle", "boxe.ai:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
+		return err == nil && out == "boxe.ai/component-identity"
 	})
 
 	t.Cleanup(func() {
@@ -276,8 +276,8 @@ data:
 	// The provider, pointed at the simulator's STS and its CA.
 	awpKubectl(t, "apply", "-f", installManifest(awpProvider+".yaml"))
 	awpKubectl(t, "-n", awpInstallNS, "patch", "deploy/"+awpProvider, "--type=json", "-p", `[
- {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
- {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+awpEndpoint+`"},
+ {"op":"test","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=https://sts.amazonaws.com"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=`+awpEndpoint+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--sts-ca-file=`+awpCAPath+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"sim-ca","mountPath":"/var/run/sim-ca","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"sim-ca","configMap":{"name":"awp-sim-ca"}}}]`)
@@ -403,10 +403,10 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		awpRefused(t, r, "PermissionDenied", 403)
 		// Each provider serves its own URIs: the wrong kind is refused,
 		// reading nothing.
-		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://k8s.boxe.dev/"+awpNS+"/awp-s3",
+		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://k8s.boxe.ai/"+awpNS+"/awp-s3",
 			"--addr=boxe-credprovider-aws.boxe-system.svc:9443")
 		awpRefused(t, r, "InvalidArgument", 403)
-		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://aws.boxe.dev/role/"+setup.RoleARN,
+		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://aws.boxe.ai/role/"+setup.RoleARN,
 			"--addr=boxe-credprovider-k8s.boxe-system.svc:9443")
 		awpRefused(t, r, "InvalidArgument", 403)
 	})

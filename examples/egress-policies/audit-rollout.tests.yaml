@@ -7,7 +7,7 @@ namespace: research
 
 tests:
 - name: in Audit mode, listed routes are allowed and gaps are recorded as would-deny
-  labels: {boxe.dev/profile: rollout}
+  labels: {boxe.ai/profile: rollout}
   allow:
   - request: GET https://api.github.com/repos/acme/widget
     mode: Audit
@@ -30,7 +30,7 @@ tests:
     reason: NoMatchingRule
 
 - name: after switching enforcementMode to Enforce
-  labels: {boxe.dev/profile: rollout}
+  labels: {boxe.ai/profile: rollout}
   asEnforce: true
   allow:
   - request: GET https://api.github.com/repos/acme/widget/pulls

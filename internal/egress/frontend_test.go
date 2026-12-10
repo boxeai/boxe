@@ -354,15 +354,15 @@ func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
 	dns := dnsrelay.New(dnsrelay.Config{Policies: w.policies, Events: dnsEvents})
 
 	fe, err := NewFrontend(FrontendConfig{
-		ServerTLS:         &tls.Config{Certificates: []tls.Certificate{cert}},
-		Auth:              w.auth(),
-		DNS:               dns,
-		DNSRequestsPerSec: 0.001,
-		DNSRequestsBurst:  2,
+		ServerTLS: &tls.Config{Certificates: []tls.Certificate{cert}},
+		Auth:      w.auth(),
+		DNS:       dns,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A DNS budget of two queries, so the third is rate limited.
+	fe.limiter = newFrontendLimiter(maxConnsPerIP, maxConnsPerPod, maxStreamsPerPod, requestsPerSecPod, requestsBurstPod, 0.001, 2)
 	feLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -593,4 +593,44 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// ActiveCount returns the number of active streams currently tracked for podUID.
+func (t *StreamTracker) ActiveCount(podUID string) int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if tp, ok := t.pods[podUID]; ok {
+		return len(tp.streams)
+	}
+	return 0
+}
+
+// The limiter forgets a pod once it is idle and its bucket has refilled,
+// and not before: a pod that reconnects mid-bucket keeps its spent tokens.
+func TestFrontendLimiterPrunesIdlePods(t *testing.T) {
+	l := newFrontendLimiter(1, 1, 1, 1000, 2, 1000, 2)
+	releaseConn, ok := l.acquirePodConn("busy", "10.0.0.1:1")
+	if !ok {
+		t.Fatal("first connection refused")
+	}
+	l.allowRate("spent")
+	l.allowRate("spent")
+	l.allowDNSRate("dns-spent")
+	l.allowDNSRate("dns-spent")
+	l.prune()
+	if _, ok := l.pods["busy"]; !ok {
+		t.Error("a pod holding a connection was forgotten")
+	}
+	if _, ok := l.pods["spent"]; !ok {
+		t.Error("a pod with a spent bucket was forgotten")
+	}
+	if _, ok := l.pods["dns-spent"]; !ok {
+		t.Error("a pod with a spent DNS bucket was forgotten")
+	}
+	releaseConn()
+	time.Sleep(10 * time.Millisecond) // the buckets refill at 1000 tokens a second
+	l.prune()
+	if len(l.pods) != 0 {
+		t.Errorf("idle pods kept: %d", len(l.pods))
+	}
 }

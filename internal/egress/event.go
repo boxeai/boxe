@@ -13,7 +13,7 @@ import (
 )
 
 // Reason is a decision event reason of the gateway stages
-// (docs/dev/contracts/decision-event.md).
+// (docs/reference/decision-events.md).
 type Reason string
 
 const (
@@ -26,7 +26,6 @@ const (
 	ReasonRateLimited              Reason = "rate_limited"
 	ReasonIdentityStateUnknown     Reason = "identity_state_unknown"
 	ReasonSandboxNotFound          Reason = "sandbox_not_found"
-	ReasonSandboxUIDMismatch       Reason = "sandbox_uid_mismatch"
 	ReasonPodNotFound              Reason = "pod_not_found"
 	ReasonPodUIDMismatch           Reason = "pod_uid_mismatch"
 	ReasonPodNotActive             Reason = "pod_not_active"
@@ -79,7 +78,6 @@ type Event struct {
 	Mode        string            `json:"mode"`
 	WouldDeny   bool              `json:"would_deny,omitempty"`
 	Sandbox     *EventSandbox     `json:"sandbox,omitempty"`
-	Peer        *EventPeer        `json:"peer,omitempty"`
 	Verdict     string            `json:"verdict,omitempty"`
 	Policy      *EventPolicy      `json:"policy,omitempty"`
 	Rule        *EventRule        `json:"rule,omitempty"`
@@ -91,7 +89,7 @@ type Event struct {
 }
 
 // EventSandbox is an authenticated Sandbox. The CONNECT leg also hands it to
-// Envoy (filter state dev.boxe.sandbox, as this JSON) so the later stages
+// Envoy (filter state ai.boxe.sandbox, as this JSON) so the later stages
 // report the identity the tunnel was authenticated with.
 type EventSandbox struct {
 	SPIFFEID    string `json:"spiffe_id"`
@@ -101,13 +99,6 @@ type EventSandbox struct {
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
 	ClaimUID    string `json:"claim_uid,omitempty"`
-}
-
-// EventPeer is an unverified certificate's claims, for CONNECT refusals at
-// tunnel steps 2 to 11.
-type EventPeer struct {
-	URISAN     string `json:"uri_san,omitempty"`
-	CertSHA256 string `json:"cert_sha256,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.
@@ -143,7 +134,7 @@ type EventRequest struct {
 }
 
 // EventCredential is the allowing rule's effects: what they name, never a
-// value (docs/dev/contracts/decision-event.md, Credentials).
+// value (docs/reference/decision-events.md).
 type EventCredential struct {
 	// Type is replaceHeaders or resignAwsSigV4.
 	Type string `json:"type"`

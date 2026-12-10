@@ -1,17 +1,16 @@
 // The boxe Credential Provider contract: FetchSecret and FetchAWSCredentials.
 //
-// The wire contract, including every check and every failure, is
-// docs/dev/contracts/credential-provider.md. Keep the two in step.
+// docs/reference/credential-providers.md describes every check and every
+// failure. Keep the two in step.
 //
-// Server: a Credential Provider registered with the install by a
-// CredentialProvider object named after its URI host. The
-// bundled ones: boxe-credprovider-k8s (k8s.boxe.dev) serves FetchSecret, and
-// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
+// Server: a Credential Provider registered in the install setting
+// credentialProviders under its URI host. The
+// bundled ones: boxe-credprovider-k8s (k8s.boxe.ai) serves FetchSecret, and
+// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.ai)
 // serves FetchAWSCredentials for roles. Client: the Egress Gateway's
-// ext_proc. Transport: gRPC over mTLS with component certificates
-// (docs/dev/contracts/component-certificate.md); a provider answers only the
-// Egress Gateway's SPIFFE ID, and the gateway accepts a provider only by the
-// SPIFFE ID the registry gives it.
+// ext_proc. Transport: gRPC over mTLS with component certificates; a
+// provider answers only the Egress Gateway's SPIFFE ID, and the gateway
+// accepts a provider only by the SPIFFE ID the registry gives it.
 //
 // Shaped after Agent Substrate's substrate.credprovider.v1: a request is a
 // credential URI and the verified Sandbox's SPIFFE ID, a response is opaque
@@ -51,8 +50,8 @@ type FetchSecretRequest struct {
 	// registered name; the path is the provider's to interpret. Required.
 	Uri string `protobuf:"bytes,1,opt,name=uri,proto3" json:"uri,omitempty"`
 	// The SPIFFE ID of the Sandbox on whose behalf the credential is fetched,
-	// taken by the gateway from the verified Sandbox Certificate of the
-	// connection the request arrived on. Required:
+	// taken by the gateway from the identity it authenticated the request's
+	// CONNECT stream with. Required:
 	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>, in the
 	// provider's trust domain.
 	SandboxSpiffeId string `protobuf:"bytes,2,opt,name=sandbox_spiffe_id,json=sandboxSpiffeId,proto3" json:"sandbox_spiffe_id,omitempty"`
@@ -155,13 +154,13 @@ func (x *FetchSecretResponse) GetOpaqueBytes() []byte {
 type FetchAWSCredentialsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The credential URI of a resignAwsSigV4 effect: for the aws provider
-	// boxe-secret://aws.boxe.dev/role/<role ARN>; for the k8s provider's
-	// static keys boxe-secret://k8s.boxe.dev/<namespace>/<secret>. Required.
+	// boxe-secret://aws.boxe.ai/role/<role ARN>; for the k8s provider's
+	// static keys boxe-secret://k8s.boxe.ai/<namespace>/<secret>. Required.
 	Uri string `protobuf:"bytes,1,opt,name=uri,proto3" json:"uri,omitempty"`
 	// As FetchSecretRequest.sandbox_spiffe_id. Required.
 	SandboxSpiffeId string `protobuf:"bytes,2,opt,name=sandbox_spiffe_id,json=sandboxSpiffeId,proto3" json:"sandbox_spiffe_id,omitempty"`
-	// The Sandbox's metadata.name, from the identity extension of the same
-	// verified Sandbox Certificate. Required for a role: it names the Sandbox
+	// The Sandbox's metadata.name, from the same authenticated identity.
+	// Required for a role: it names the Sandbox
 	// to MintSandboxToken.
 	SandboxName string `protobuf:"bytes,3,opt,name=sandbox_name,json=sandboxName,proto3" json:"sandbox_name,omitempty"`
 	// The Sandbox's metadata.uid, from the same identity extension. Required

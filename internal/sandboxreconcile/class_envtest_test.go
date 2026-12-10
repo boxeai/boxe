@@ -228,7 +228,7 @@ func TestSandboxClassUse(t *testing.T) {
 	}
 }
 
-// TestClassLabelGuard: only agent-sandbox's controller puts boxe.dev/class
+// TestClassLabelGuard: only agent-sandbox's controller puts boxe.ai/class
 // on a pod, copying it from a template boxe-controller rendered; anyone
 // else, cluster admins and boxe-controller included, is refused. An update
 // that keeps it is not checked.
@@ -249,7 +249,7 @@ func TestClassLabelGuard(t *testing.T) {
 	dry := metav1.CreateOptions{DryRun: []string{"All"}}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		_, err := pods(as("alice")).Create(ctx, labelledPod("p", "boxe.dev/class", "agent"), dry)
+		_, err := pods(as("alice")).Create(ctx, labelledPod("p", "boxe.ai/class", "agent"), dry)
 		if err != nil && strings.Contains(err.Error(), policy) {
 			break
 		}
@@ -264,10 +264,10 @@ func TestClassLabelGuard(t *testing.T) {
 		obj    *unstructured.Unstructured
 		allows bool
 	}{
-		{"a pod by alice", as("alice"), labelledPod("p", "boxe.dev/class", "agent"), false},
-		{"a pod by a cluster admin", admin, labelledPod("p", "boxe.dev/class", "agent"), false},
-		{"a pod by boxe-controller", as(controllerSA), labelledPod("p", "boxe.dev/class", "agent"), false},
-		{"a pod by agent-sandbox", as(agentSandboxSA), labelledPod("p", "boxe.dev/class", "agent"), true},
+		{"a pod by alice", as("alice"), labelledPod("p", "boxe.ai/class", "agent"), false},
+		{"a pod by a cluster admin", admin, labelledPod("p", "boxe.ai/class", "agent"), false},
+		{"a pod by boxe-controller", as(controllerSA), labelledPod("p", "boxe.ai/class", "agent"), false},
+		{"a pod by agent-sandbox", as(agentSandboxSA), labelledPod("p", "boxe.ai/class", "agent"), true},
 		{"a pod without it", as("alice"), labelledPod("p", "", ""), true},
 	} {
 		_, err := pods(tc.who).Create(ctx, tc.obj, dry)
@@ -280,7 +280,7 @@ func TestClassLabelGuard(t *testing.T) {
 	}
 	// Updates: keeping the label passes for anyone; adding or changing it
 	// does not.
-	created, err := pods(as(agentSandboxSA)).Create(ctx, labelledPod("p", "boxe.dev/class", "agent"), metav1.CreateOptions{})
+	created, err := pods(as(agentSandboxSA)).Create(ctx, labelledPod("p", "boxe.ai/class", "agent"), metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestClassLabelGuard(t *testing.T) {
 		t.Errorf("an update keeping the label: %v", err)
 	}
 	change := created.DeepCopy()
-	change.SetLabels(map[string]string{"boxe.dev/class": "docker"})
+	change.SetLabels(map[string]string{"boxe.ai/class": "docker"})
 	if _, err := pods(as("alice")).Update(ctx, change, upd); err == nil || !strings.Contains(err.Error(), policy) {
 		t.Errorf("alice changed the class label: %v", err)
 	}
@@ -299,13 +299,13 @@ func TestClassLabelGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain.SetLabels(map[string]string{"boxe.dev/class": "agent"})
+	plain.SetLabels(map[string]string{"boxe.ai/class": "agent"})
 	if _, err := pods(as("alice")).Update(ctx, plain, upd); err == nil || !strings.Contains(err.Error(), policy) {
 		t.Errorf("alice added the class label: %v", err)
 	}
 }
 
-// TestSandboxLabelGuard: nobody puts boxe.dev/sandbox on a pod, not even
+// TestSandboxLabelGuard: nobody puts boxe.ai/sandbox on a pod, not even
 // agent-sandbox's controller; the binding derives it. An update that keeps
 // it is not checked.
 func TestSandboxLabelGuard(t *testing.T) {
@@ -325,7 +325,7 @@ func TestSandboxLabelGuard(t *testing.T) {
 	dry := metav1.CreateOptions{DryRun: []string{"All"}}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		_, err := pods(as("alice")).Create(ctx, labelledPod("p", "boxe.dev/sandbox", "victim"), dry)
+		_, err := pods(as("alice")).Create(ctx, labelledPod("p", "boxe.ai/sandbox", "victim"), dry)
 		if err != nil && strings.Contains(err.Error(), policy) {
 			break
 		}
@@ -340,10 +340,10 @@ func TestSandboxLabelGuard(t *testing.T) {
 		obj    *unstructured.Unstructured
 		allows bool
 	}{
-		{"a pod by agent-sandbox", as(agentSandboxSA), labelledPod("p", "boxe.dev/sandbox", "victim"), false},
-		{"a pod by a cluster admin", admin, labelledPod("p", "boxe.dev/sandbox", "victim"), false},
-		{"a pod by alice", as("alice"), labelledPod("p", "boxe.dev/sandbox", "victim"), false},
-		{"a pod with it empty", as("alice"), labelledPod("p", "boxe.dev/sandbox", ""), false},
+		{"a pod by agent-sandbox", as(agentSandboxSA), labelledPod("p", "boxe.ai/sandbox", "victim"), false},
+		{"a pod by a cluster admin", admin, labelledPod("p", "boxe.ai/sandbox", "victim"), false},
+		{"a pod by alice", as("alice"), labelledPod("p", "boxe.ai/sandbox", "victim"), false},
+		{"a pod with it empty", as("alice"), labelledPod("p", "boxe.ai/sandbox", ""), false},
 		{"a pod without it", as("alice"), labelledPod("p", "", ""), true},
 	} {
 		_, err := pods(tc.who).Create(ctx, tc.obj, dry)
@@ -363,7 +363,7 @@ func TestSandboxLabelGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain.SetLabels(map[string]string{"boxe.dev/sandbox": "victim"})
+	plain.SetLabels(map[string]string{"boxe.ai/sandbox": "victim"})
 	if _, err := pods(as(agentSandboxSA)).Update(ctx, plain, upd); err == nil || !strings.Contains(err.Error(), policy) {
 		t.Errorf("agent-sandbox added the label: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestSandboxLabelGuard(t *testing.T) {
 	}
 	var old *unstructured.Unstructured
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
-		if old, err = pods(as("alice")).Create(ctx, labelledPod("old", "boxe.dev/sandbox", "victim"), metav1.CreateOptions{}); err == nil {
+		if old, err = pods(as("alice")).Create(ctx, labelledPod("old", "boxe.ai/sandbox", "victim"), metav1.CreateOptions{}); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -389,7 +389,7 @@ func TestSandboxLabelGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := old.DeepCopy()
-	change.SetLabels(map[string]string{"boxe.dev/sandbox": "other"})
+	change.SetLabels(map[string]string{"boxe.ai/sandbox": "other"})
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
 		_, err := pods(as("alice")).Update(ctx, change, upd)
 		if err != nil && strings.Contains(err.Error(), policy) {
@@ -637,7 +637,7 @@ func TestBackendWriterGuard(t *testing.T) {
 
 	// Updates, on objects their writers made.
 	upd := metav1.UpdateOptions{DryRun: []string{"All"}}
-	owner := []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true}}
+	owner := []any{map[string]any{"apiVersion": "boxe.ai/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true}}
 	for kind, mk := range objs {
 		o := mk("u")
 		o.SetOwnerReferences(nil)
@@ -657,16 +657,16 @@ func TestBackendWriterGuard(t *testing.T) {
 					_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"name": "main", "image": "y"}}, "spec", "podTemplate", "spec", "containers")
 				}
 			},
-			"a label":       func(o *unstructured.Unstructured) { o.SetLabels(map[string]string{"boxe.dev/class": "agent"}) },
-			"an annotation": func(o *unstructured.Unstructured) { o.SetAnnotations(map[string]string{"boxe.dev/creator": "bob"}) },
+			"a label":       func(o *unstructured.Unstructured) { o.SetLabels(map[string]string{"boxe.ai/class": "agent"}) },
+			"an annotation": func(o *unstructured.Unstructured) { o.SetAnnotations(map[string]string{"boxe.ai/creator": "bob"}) },
 			"an owner": func(o *unstructured.Unstructured) {
 				_ = unstructured.SetNestedSlice(o.Object, append([]any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "name": "y", "uid": "cm-uid"}}, owner...), "metadata", "ownerReferences")
 			},
 			"an owner controller flag": func(o *unstructured.Unstructured) {
-				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": false}}, "metadata", "ownerReferences")
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.ai/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": false}}, "metadata", "ownerReferences")
 			},
 			"an owner blockOwnerDeletion flag": func(o *unstructured.Unstructured) {
-				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true, "blockOwnerDeletion": true}}, "metadata", "ownerReferences")
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.ai/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true, "blockOwnerDeletion": true}}, "metadata", "ownerReferences")
 			},
 		}
 		bookkeeping := map[string]func(o *unstructured.Unstructured){

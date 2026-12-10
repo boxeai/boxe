@@ -40,13 +40,13 @@ rules:
 # owner's finalizers. Creating templates lets it write any pod label in any
 # namespace; it could already write any creator, and boxe-system is
 # admin-only.
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes/status]
   verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes/finalizers]
   verbs: [update]
 - apiGroups: [extensions.agents.x-k8s.io]
@@ -55,20 +55,20 @@ rules:
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxtemplates, sandboxwarmpools]
   verbs: [create, get]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   verbs: [get, list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses/status]
   verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies]
   verbs: [list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies/status]
   verbs: [patch]
 # The per-namespace NetworkPolicy fence: writes boxe-fence in sandbox namespaces
-# and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
+# and marks each namespace fenced (boxe.ai/fenced=true) once it is in place.
 - apiGroups: [""]
   resources: [namespaces]
   verbs: [get, list, watch, patch]

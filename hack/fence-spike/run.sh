@@ -40,7 +40,7 @@ metadata: {name: $1, namespace: team-a, labels: {$2}}
 spec:
   runtimeClassName: kata-qemu
   nodeSelector: {kubernetes.io/hostname: $SANDBOX_NODE}
-  tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+  tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
   automountServiceAccountToken: false
   containers:
   - name: main
@@ -70,7 +70,7 @@ kc create clusterrole spike-netpol-all --verb='*' \
   --resource=networkpolicies.networking.k8s.io,ciliumnetworkpolicies.cilium.io >/dev/null 2>&1
 kc -n team-a create rolebinding alice-netpol --clusterrole=spike-netpol-all --serviceaccount=team-a:alice >/dev/null 2>&1
 kc -n boxe-system expose pod gw --name boxe-egress --port 8443 >/dev/null 2>&1
-{ kata_pod guest 'boxe.dev/sandbox: "true"' 'sleep infinity'; echo ---
+{ kata_pod guest 'boxe.ai/sandbox: "true"' 'sleep infinity'; echo ---
   kata_pod control 'app: control' 'sleep infinity'; } | kc apply -f - >/dev/null
 kc -n boxe-system wait --for=condition=Ready pod/gw --timeout=300s >/dev/null
 kc -n team-a wait --for=condition=Ready pod/victim pod/guest pod/control --timeout=300s >/dev/null || { echo "pods not ready" >&2; exit 1; }
@@ -115,7 +115,7 @@ want 1 "$(grep -c CONTROL-TRUE-SOURCE "$T/spoof-sink.txt" | awk '{print ($1>0)}'
 
 echo "== 2a. first packet: fenced and unfenced pods sending from their first instruction"
 sink_cap 75 "$T/first-sink.txt"; sleep 2
-{ kata_pod blast-fenced 'boxe.dev/sandbox: "true", spike: scratch' "SINK=$SINK; $(blaster fenced)"; echo ---
+{ kata_pod blast-fenced 'boxe.ai/sandbox: "true", spike: scratch' "SINK=$SINK; $(blaster fenced)"; echo ---
   kata_pod blast-open 'app: blast-open, spike: scratch' "SINK=$SINK; $(blaster open)"; } | kc apply -f - >/dev/null
 kc -n team-a wait --for=condition=Ready pod/blast-fenced pod/blast-open --timeout=120s >/dev/null
 sleep 30
@@ -132,7 +132,7 @@ echo "   agent pods on $SANDBOX_NODE: $(kc -n kube-system get pods -l "$AGENT_SE
 want closed "$(open_from guest "$SINK" 9000)" "running Guest -> internet, agent down"
 want closed "$(open_from guest "$VICTIM" 9000)" "running Guest -> other pod, agent down"
 sink_cap 70 "$T/down-sink.txt"; sleep 2
-{ kata_pod down-fenced 'boxe.dev/sandbox: "true", spike: scratch' "SINK=$SINK; $(blaster down-fenced)"; echo ---
+{ kata_pod down-fenced 'boxe.ai/sandbox: "true", spike: scratch' "SINK=$SINK; $(blaster down-fenced)"; echo ---
   kata_pod down-open 'app: down-open, spike: scratch' "SINK=$SINK; $(blaster down-open)"; } | kc apply -f - >/dev/null
 sleep 65
 echo "   new pods while the agent is down: $(kc -n team-a get pod down-fenced down-open --no-headers 2>/dev/null | awk '{printf "%s=%s ", $1, $3}')"
@@ -152,8 +152,8 @@ refused() { if "$@" >/dev/null 2>&1; then bad "allowed: ${*: -4}"; else ok "refu
 refused kc "${A[@]}" create -f - <<<'{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"allow-all","namespace":"team-a"},"spec":{"podSelector":{},"policyTypes":["Egress"],"egress":[{}]}}'
 refused kc "${A[@]}" -n team-a delete networkpolicy boxe-fence
 refused kc "${A[@]}" -n team-a patch networkpolicy boxe-fence --type=merge -p '{"spec":{"egress":[{}]}}'
-refused kc "${A[@]}" -n team-a label pod guest boxe.dev/sandbox-
-refused kc "${A[@]}" -n team-a label pod guest boxe.dev/sandbox=no --overwrite
+refused kc "${A[@]}" -n team-a label pod guest boxe.ai/sandbox-
+refused kc "${A[@]}" -n team-a label pod guest boxe.ai/sandbox=no --overwrite
 if kc get crd ciliumnetworkpolicies.cilium.io >/dev/null 2>&1; then
   refused kc "${A[@]}" create -f - <<<'{"apiVersion":"cilium.io/v2","kind":"CiliumNetworkPolicy","metadata":{"name":"allow-all","namespace":"team-a"},"spec":{"endpointSelector":{},"egress":[{"toEntities":["all"]}]}}'
 fi

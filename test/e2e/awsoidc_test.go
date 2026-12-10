@@ -267,8 +267,8 @@ us-east-1.amazonaws.com:53 {
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[
- {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
- {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+g3Endpoint+`"},
+ {"op":"test","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=https://sts.amazonaws.com"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=`+g3Endpoint+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--sts-ca-file=/var/run/sim-ca/ca.pem"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"sim-ca","mountPath":"/var/run/sim-ca","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"sim-ca","configMap":{"name":"g3-sim-ca"}}}]`)
@@ -410,12 +410,12 @@ us-east-1.amazonaws.com:53 {
 			t.Fatalf("caller %q, want %q", identity, want)
 		}
 		g3WaitEvents(t, since, "sts.us-east-1.amazonaws.com", aliceID, "alice's STS call re-signed with the role", func(evs []map[string]any) bool {
-			return svAny(evs, map[string]string{"decision": "allow", "credential.type": "resignAwsSigV4", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN, "credential.provider": "aws.boxe.dev",
+			return svAny(evs, map[string]string{"decision": "allow", "credential.type": "resignAwsSigV4", "credential.credential_uri": "boxe-secret://aws.boxe.ai/role/" + g3RoleARN, "credential.provider": "aws.boxe.ai",
 				"credential.injected": "true"})
 		})
 		served := g3ProviderLines(t, since.Add(-time.Minute), "served credential", alice.pod)
 		if len(served) == 0 || !slices.ContainsFunc(served, func(m map[string]any) bool {
-			return m["source"] == "sts" && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN && m["sandbox_spiffe_id"] == aliceID
+			return m["source"] == "sts" && m["uri"] == "boxe-secret://aws.boxe.ai/role/"+g3RoleARN && m["sandbox_spiffe_id"] == aliceID
 		}) {
 			t.Fatalf("the provider logged no credentials from STS for alice: %v", served)
 		}
@@ -424,7 +424,7 @@ us-east-1.amazonaws.com:53 {
 			t.Fatalf("S3 with the role: %v %q", err, out)
 		}
 		g3WaitEvents(t, since, g3Bucket+".s3.us-east-1.amazonaws.com", aliceID, "virtual-hosted S3 re-signed with the role", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN, "credential.injected": "true"})
+			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://aws.boxe.ai/role/" + g3RoleARN, "credential.injected": "true"})
 		})
 	})
 
@@ -440,7 +440,7 @@ us-east-1.amazonaws.com:53 {
 		for _, host := range []string{"sts.us-east-1.amazonaws.com", g3Bucket + ".s3.us-east-1.amazonaws.com"} {
 			g3WaitEvents(t, t0, host, malloryID, "mallory denied at "+host, func(evs []map[string]any) bool {
 				return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "",
-					"credential.injected": "false", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN})
+					"credential.injected": "false", "credential.credential_uri": "boxe-secret://aws.boxe.ai/role/" + g3RoleARN})
 			})
 		}
 		if got, err := g3Sh(alice.pod, g3NS, "aws s3 ls s3://"+g3Bucket+"/"); err != nil || strings.Contains(got, "mallory") || !strings.Contains(got, "alice.txt") {
@@ -451,7 +451,7 @@ us-east-1.amazonaws.com:53 {
 		refused := g3ProviderLines(t, t0.Add(-time.Minute), "refused credential", mallory.pod)
 		var stsSaid []string
 		for _, m := range refused {
-			if msg, _ := m["detail"].(string); m["code"] == "PermissionDenied" && m["sandbox_spiffe_id"] == malloryID && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN {
+			if msg, _ := m["detail"].(string); m["code"] == "PermissionDenied" && m["sandbox_spiffe_id"] == malloryID && m["uri"] == "boxe-secret://aws.boxe.ai/role/"+g3RoleARN {
 				stsSaid = append(stsSaid, msg)
 			}
 		}
@@ -543,8 +543,8 @@ spec:
     projected:
       sources:
       - secret: {name: boxe-egress-id, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}
-      - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-      - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: issuer-ca.pem}
   - {name: sim-ca, configMap: {name: g3-sim-ca}}
 `, g3SimNS, dlInstallNS, common, locked, g3Outside, svImage, g3Minter)
 }

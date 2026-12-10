@@ -8,7 +8,7 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
-      labels: {boxe.dev/profile: gate-b}
+      labels: {boxe.ai/profile: gate-b}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
@@ -17,9 +17,9 @@ spec:
       # applies this file once gate-a's pod is placed and replaces GATE_NODE
       # with its node. (A podAffinity on sandbox-base pods also matched the
       # warm pool's refill, which can land on another node.)
-      nodeSelector: {boxe.dev/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
+      nodeSelector: {boxe.ai/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
+      - {key: boxe.ai/sandbox-node, operator: Exists, effect: NoSchedule}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main
@@ -34,8 +34,8 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/guest-trust, labelSelector: {}, path: ca-bundle.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

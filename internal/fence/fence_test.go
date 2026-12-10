@@ -85,7 +85,7 @@ func TestReconcileFailsClosedWhenNetworkPolicyCreateFails(t *testing.T) {
 }
 
 func TestReconcileRestoresTamperedOrDeletedFenceEvenWithoutEnabledLabel(t *testing.T) {
-	// Namespace still carries boxe.dev/fenced=true, even though boxe.dev/enabled
+	// Namespace still carries boxe.ai/fenced=true, even though boxe.ai/enabled
 	// was removed, and its NetworkPolicy was widened to allow all egress.
 	cs := fake.NewClientset(
 		&corev1.Namespace{

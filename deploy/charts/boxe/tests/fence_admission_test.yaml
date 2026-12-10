@@ -2,7 +2,7 @@ suite: the fence admission policies
 templates: [templates/boxe-fence.yaml]
 release: {namespace: boxe-system}
 tests:
-- it: stamps boxe.dev/fenced=true on new Sandbox pods, failing closed
+- it: stamps boxe.ai/fenced=true on new Sandbox pods, failing closed
   documentIndex: 0
   asserts:
   - isKind: {of: MutatingAdmissionPolicy}
@@ -34,7 +34,7 @@ tests:
       value:
       - {apiGroups: [networking.k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
       - {apiGroups: [cilium.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [ciliumnetworkpolicies, ciliumlocalredirectpolicies]}
-- it: guards boxe.dev/fenced on namespaces so only boxe-controller writes it, failing closed
+- it: guards boxe.ai/fenced on namespaces so only boxe-controller writes it, failing closed
   documentIndex: 6
   asserts:
   - isKind: {of: ValidatingAdmissionPolicy}

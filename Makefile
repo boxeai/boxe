@@ -120,7 +120,7 @@ CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
-	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml
+	go run ./hack/crd-preserve $(CRDS)/boxe.ai_egresspolicies.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
@@ -174,7 +174,7 @@ registry-gc:
 # boxe-credprovider-k8s's) and two CRDs are gone; installs from before the charts
 # may still hold them, and no release owns them.
 PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
-	kubectl --context $(CTX) delete crd credentialproviders.boxe.boxeai.github.io credentialgrants.boxe.boxeai.github.io --ignore-not-found
+	kubectl --context $(CTX) delete crd credentialproviders.boxe.ai credentialgrants.boxe.ai --ignore-not-found
 
 # The fail-closed timings the kind cluster is installed with: test (the
 # short ones in deploy/kind/boxe-values.yaml, for iterating) or production

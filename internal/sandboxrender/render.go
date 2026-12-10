@@ -17,7 +17,7 @@
 //   - exec-only probes;
 //   - no pod annotations at all, so no io.katacontainers.* setting can be
 //     asked for;
-//   - boxe's node selector (boxe.dev/sandbox-node: "true") and its
+//   - boxe's node selector (boxe.ai/sandbox-node: "true") and its
 //     toleration, which placement only narrows or adds to.
 //
 // Also fixed, for simplicity: no service links, one container named main,
@@ -59,7 +59,7 @@ import (
 const (
 	// LabelClass is set on every class-made pod: its value is the class's
 	// name, so a policy can select a class with no label an admin wrote.
-	LabelClass = "boxe.dev/class"
+	LabelClass = "boxe.ai/class"
 	// LabelSandbox is the per-Sandbox selection label. The binding derives
 	// it from the identity name (sandboxbinding.SelectionLabels); no class,
 	// template or pod sets it, and the renderer never writes it.
@@ -68,8 +68,8 @@ const (
 	// Sandbox pod; a class may not set it.
 	LabelFenced = sandboxbinding.LabelFenced
 	// LabelSandboxNode is the node label Sandboxes run on.
-	LabelSandboxNode = "boxe.dev/sandbox-node"
-	labelPrefix      = "boxe.dev/"
+	LabelSandboxNode = "boxe.ai/sandbox-node"
+	labelPrefix      = "boxe.ai/"
 )
 
 // The pod's fixed names.
@@ -104,10 +104,10 @@ const (
 // the interception roots alone, and the component identity roots for
 // boxe-forwarder to verify boxe-egress.
 const (
-	SignerGuestTrust        = "boxe.dev/guest-trust"
-	SignerEgressMITM        = "boxe.dev/egress-mitm"
-	SignerComponentIdentity = "boxe.dev/component-identity"
-	SignerPublicRoots       = "boxe.dev/public-roots"
+	SignerGuestTrust        = "boxe.ai/guest-trust"
+	SignerEgressMITM        = "boxe.ai/egress-mitm"
+	SignerComponentIdentity = "boxe.ai/component-identity"
+	SignerPublicRoots       = "boxe.ai/public-roots"
 )
 
 // TrustEnv are the variables boxe sets in container main, every one
@@ -128,11 +128,6 @@ type Settings struct {
 	ForwarderPullPolicy corev1.PullPolicy
 	// EgressAddr is boxe-egress's ClusterIP:8443 address passed as BOXE_EGRESS_ADDR.
 	EgressAddr string
-}
-
-// SettingsFrom takes the renderer's settings from the install's.
-func SettingsFrom(s installsettings.Settings) Settings {
-	return Settings{RuntimeClasses: s.RuntimeClasses(), TrustDomain: s.TrustDomain}
 }
 
 // Refusal is why a Sandbox gets no backend objects: a Claimed reason
@@ -745,8 +740,7 @@ func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
 }
 
 // Template is the SandboxTemplate holding pod, owned by sb. It carries no
-// labels, annotations or creator stamp of its own: the stamp travels on the
-// claim, and the pod's labels are pod's.
+// labels or annotations of its own: the pod's labels are pod's.
 func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
 	return template(BackendName(sb.UID), sb.Namespace, OwnerRef(sb), pod)
 }

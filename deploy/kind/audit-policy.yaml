@@ -10,7 +10,7 @@ rules:
 - level: Metadata
   verbs: [create, update, patch, delete]
   resources:
-  - group: boxe.boxeai.github.io
+  - group: boxe.ai
     resources: [sandboxes]
   - group: extensions.agents.x-k8s.io
     resources: [sandboxclaims]

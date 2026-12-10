@@ -24,13 +24,11 @@
 //   - delete removes the boxe Sandbox, the claim, the agent-sandbox Sandbox
 //     and the pod;
 //
-//   - the boxe Sandbox's creator stamp names sbc-alice, the user boxectl ran
-//     as, whose kubeconfig impersonates nobody and who may not impersonate;
-//     the claim's stamps and the pod's equal it; the audit log shows
-//     sbc-alice creating the Sandbox and boxe-controller (not impersonating)
-//     creating the claim;
+//   - boxectl runs as sbc-alice, whose kubeconfig impersonates nobody and
+//     who may not impersonate; the audit log shows sbc-alice creating the
+//     Sandbox and boxe-controller (not impersonating) creating the claim;
 //
-//   - kubectl get box and kubectl get sandboxes.boxe.boxeai.github.io
+//   - kubectl get box and kubectl get sandboxes.boxe.ai
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,
 //     not relied on;
 //
@@ -199,7 +197,7 @@ func TestSandboxCLI(t *testing.T) {
 			return
 		}
 		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "namespace", sbcNS, "--ignore-not-found", "--wait=false")
-		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", sbcClass, "--ignore-not-found")
+		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.ai", sbcClass, "--ignore-not-found")
 	})
 	e2eCreateSandboxNS(t, sbcNS)
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/sbcli/objects.yaml")
@@ -221,7 +219,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Fatalf("%s may impersonate: %s", sbcUser, out)
 	}
 	// She may create boxe Sandboxes, and has no rights on claims.
-	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "create", "sandboxes.boxe.boxeai.github.io"); strings.TrimSpace(out) != "yes" {
+	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "create", "sandboxes.boxe.ai"); strings.TrimSpace(out) != "yes" {
 		t.Fatalf("%s may not create boxe Sandboxes: %s", sbcUser, out)
 	}
 	for _, verb := range []string{"create", "get", "list", "delete"} {
@@ -233,7 +231,7 @@ func TestSandboxCLI(t *testing.T) {
 
 	// classes lists the class she may use with the policies its labels get.
 	r := sbcBoxectl(t, bin, kc, "", "sandbox", "classes")
-	if r.code != 0 || !strings.Contains(r.out, "Class:     sbc-e2e (NonRoot, RuntimeClass kata-qemu)") || !strings.Contains(r.out, "boxe.dev/class=sbc-e2e,boxe.dev/profile=sbc-e2e") {
+	if r.code != 0 || !strings.Contains(r.out, "Class:     sbc-e2e (NonRoot, RuntimeClass kata-qemu)") || !strings.Contains(r.out, "boxe.ai/class=sbc-e2e,boxe.ai/profile=sbc-e2e") {
 		t.Fatalf("classes: exit %d", r.code)
 	}
 
@@ -284,7 +282,7 @@ func TestSandboxCLI(t *testing.T) {
 
 	// The SPIFFE ID and the selecting policies are in the boxe Sandbox's
 	// own status, as boxe-controller wrote it.
-	const boxeRes = "sandboxes.boxe.boxeai.github.io"
+	const boxeRes = "sandboxes.boxe.ai"
 	if got := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", boxeRes, sbcClaim, "-o",
 		`jsonpath={.status.phase} {.status.spiffeID} {.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted}`)); got != "Ready spiffe://boxe.local/ns/"+sbcNS+"/sandbox/"+sbcClaim+" sbc=True" {
 		t.Fatalf("boxe Sandbox status %q", got)
@@ -293,7 +291,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Errorf("Sandbox not written by boxectl: managers %q", got)
 	}
 	if got := sbcAdmin(t, "", "-n", sbcNS, "get", "sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, "-o",
-		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.boxeai.github.io/v1alpha1" {
+		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.ai/v1alpha1" {
 		t.Errorf("claim not created by boxe-controller, owned by the boxe Sandbox: %q", got)
 	}
 	sbcAudit(t, auditStart)
@@ -382,7 +380,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 		RequestReceivedTimestamp time.Time `json:"requestReceivedTimestamp"`
 	}
 	want := map[string]string{
-		"boxe.boxeai.github.io/sandboxes":          sbcUser,
+		"boxe.ai/sandboxes":                        sbcUser,
 		"extensions.agents.x-k8s.io/sandboxclaims": "system:serviceaccount:boxe-system:boxe-controller",
 	}
 	got := map[string]string{}
@@ -421,9 +419,9 @@ func sbcAudit(t *testing.T, start time.Time) {
 // Sandboxes. What a bare "sandboxes" resolves to is only recorded.
 func sbcNames(t *testing.T) {
 	t.Helper()
-	for _, res := range []string{"box", "sandboxes.boxe.boxeai.github.io"} {
+	for _, res := range []string{"box", "sandboxes.boxe.ai"} {
 		out := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", res, "-o", "name"))
-		if out != "sandbox.boxe.boxeai.github.io/"+sbcClaim {
+		if out != "sandbox.boxe.ai/"+sbcClaim {
 			t.Errorf("kubectl get %s: %q", res, out)
 		}
 	}

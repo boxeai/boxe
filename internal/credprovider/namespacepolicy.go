@@ -9,10 +9,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// The namespace policy of the k8s provider, as Agent Substrate's
-// k8s-credential-provider-namespace-policy with a Sandbox namespace in
-// place of an atespace: which namespaces' Secrets the Sandboxes of each
-// namespace may read. Default deny: a namespace absent from the policy, or
+// The namespace policy of the k8s provider (its Credential Grants), shaped
+// after Agent Substrate's k8s-credential-provider-namespace-policy: which
+// namespaces' Secrets the Sandboxes of each namespace may read. Default deny: a namespace absent from the policy, or
 // a Secret namespace not listed for it, is refused. Read once at start
 // from the ConfigMap boxe-credprovider-k8s-namespace-policy (key
 // namespace-policy.yaml); edit it, then restart the provider.

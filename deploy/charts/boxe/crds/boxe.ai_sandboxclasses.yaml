@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: sandboxclasses.boxe.boxeai.github.io
+  name: sandboxclasses.boxe.ai
 spec:
-  group: boxe.boxeai.github.io
+  group: boxe.ai
   names:
     categories:
     - boxe
@@ -55,7 +55,7 @@ spec:
           sandboxClassFields in sandboxclass_crd_test.go for each one's absent
           meaning.
 
-          The name becomes the value of the pod label boxe.dev/class, so it is a
+          The name becomes the value of the pod label boxe.ai/class, so it is a
           DNS label of at most 63 characters.
         properties:
           apiVersion:
@@ -182,20 +182,20 @@ spec:
                   type: string
                 description: |-
                   Labels are added to every pod of the class, for policies to select
-                  on beside boxe.dev/class (which boxe sets). Each key starts with
-                  boxe.dev/; boxe.dev/sandbox, boxe.dev/class and boxe.dev/fenced are refused.
+                  on beside boxe.ai/class (which boxe sets). Each key starts with
+                  boxe.ai/; boxe.ai/sandbox, boxe.ai/class and boxe.ai/fenced are refused.
                 maxProperties: 8
                 type: object
                 x-kubernetes-validations:
-                - message: a class label key must start with boxe.dev/, and may not
-                    be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced (boxe sets
+                - message: a class label key must start with boxe.ai/, and may not
+                    be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced (boxe sets
                     those)
-                  rule: self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox'
-                    && k != 'boxe.dev/class' && k != 'boxe.dev/fenced')
+                  rule: self.all(k, k.startsWith('boxe.ai/') && k != 'boxe.ai/sandbox'
+                    && k != 'boxe.ai/class' && k != 'boxe.ai/fenced')
               placement:
                 description: |-
                   ClassPlacement narrows where the class's Sandboxes run. boxe always adds
-                  its own node selector (boxe.dev/sandbox-node: "true") and toleration,
+                  its own node selector (boxe.ai/sandbox-node: "true") and toleration,
                   which a class cannot remove or override.
                 properties:
                   nodeSelector:
@@ -208,9 +208,9 @@ spec:
                     maxProperties: 8
                     type: object
                     x-kubernetes-validations:
-                    - message: placement.nodeSelector may not set boxe.dev/sandbox-node
+                    - message: placement.nodeSelector may not set boxe.ai/sandbox-node
                         (boxe sets it)
-                      rule: '!(''boxe.dev/sandbox-node'' in self)'
+                      rule: '!(''boxe.ai/sandbox-node'' in self)'
                   tolerations:
                     description: Tolerations are added to boxe's own. Each names a
                       key (no wildcard).

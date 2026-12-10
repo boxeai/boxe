@@ -6,17 +6,17 @@ namespace: research
 
 tests:
 - name: the Messages API, with the real key injected
-  labels: {boxe.dev/class: model-agent}
+  labels: {boxe.ai/class: model-agent}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     policy: model-agent
     rule: 0
     host: api.anthropic.com
     template: /v1/messages
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   # Routes never see the query string.
   - request: POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   deny:
   # Any other path or method on the host is denied, and gets no key.
   - request: GET https://api.anthropic.com/v1/models
@@ -35,7 +35,7 @@ tests:
     reason: NoMatchingRule
 
 - name: a Sandbox of another class gets nothing
-  labels: {boxe.dev/class: quickstart}
+  labels: {boxe.ai/class: quickstart}
   deny:
   - request: POST https://api.anthropic.com/v1/messages
     reason: NoPolicy

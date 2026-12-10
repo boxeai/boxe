@@ -277,11 +277,11 @@ func TestThreatMatrix(t *testing.T) {
 		// Dedicated nodes: the Sandbox's node is a tainted sandbox node and
 		// runs ZERO boxe-system pods, so an escape reaches neither the
 		// gateways, the identity service's keys nor the providers.
-		if l := e.jsonpath("node", a.node, "", `{.metadata.labels.boxe\.dev/sandbox-node}`); l != "true" {
-			t.Errorf("%s: label boxe.dev/sandbox-node=%q", a.node, l)
+		if l := e.jsonpath("node", a.node, "", `{.metadata.labels.boxe\.ai/sandbox-node}`); l != "true" {
+			t.Errorf("%s: label boxe.ai/sandbox-node=%q", a.node, l)
 		}
-		if taints := e.jsonpath("node", a.node, "", `{range .spec.taints[*]}{.key}={.effect}{" "}{end}`); !strings.Contains(taints, "boxe.dev/sandbox-node=NoSchedule") {
-			t.Errorf("%s: taints %q lack boxe.dev/sandbox-node:NoSchedule", a.node, taints)
+		if taints := e.jsonpath("node", a.node, "", `{range .spec.taints[*]}{.key}={.effect}{" "}{end}`); !strings.Contains(taints, "boxe.ai/sandbox-node=NoSchedule") {
+			t.Errorf("%s: taints %q lack boxe.ai/sandbox-node:NoSchedule", a.node, taints)
 		}
 		pods := strings.Fields(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "--field-selector", "spec.nodeName="+a.node,
 			"-o", `jsonpath={range .items[*]}{.metadata.labels.app\.kubernetes\.io/name}{" "}{end}`))

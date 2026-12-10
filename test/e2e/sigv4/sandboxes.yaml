@@ -1,5 +1,5 @@
 # e2e (test/e2e/sigv4_test.go), namespace boxe-e2e-sigv4: two Kata
-# Guests behind the real Tunnel and boxe-egress, signing with Placeholder
+# Guests behind the real boxe-forwarder and boxe-egress, signing with Placeholder
 # keys, against Floci serving the real AWS hostnames (cluster DNS points
 # them at it for the test).
 #
@@ -17,22 +17,22 @@
 # The templates, warm pools and claims are written as boxe-controller
 # (asBoxeController in test/e2e/backend_test.go), the only writer
 # boxe-backend-writer allows.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: sv-role, namespace: boxe-e2e-sigv4}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sv-role}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: sv-role}}
   rules:
   - https:
       hosts: ["*.s3.us-east-1.amazonaws.com", s3.us-east-1.amazonaws.com, sts.us-east-1.amazonaws.com, dynamodb.us-east-1.amazonaws.com]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/sv-agent"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::000000000000:role/sv-agent"}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: sv-static, namespace: boxe-e2e-sigv4}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sv-static}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: sv-static}}
   rules:
   # 0: one bucket, by route.
   - https:
@@ -41,12 +41,12 @@ spec:
       - methods: [GET, HEAD, PUT, POST, DELETE]
         paths: [/sv-one, /sv-one/**]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-sigv4/sv-static"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-sigv4/sv-static"}
   # 1: a role whose trust policy does not admit this Sandbox.
   - https:
       hosts: [sts.us-east-1.amazonaws.com]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/sv-agent"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::000000000000:role/sv-agent"}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -68,12 +68,12 @@ metadata: {name: sv-guest, namespace: boxe-e2e-sigv4}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: sv-role}}
+    metadata: {labels: {boxe.ai/profile: sv-role}}
     spec:
       runtimeClassName: kata-qemu
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -107,7 +107,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
       - {name: cfg, configMap: {name: sv-aws-config}}
       - {name: work, emptyDir: {sizeLimit: 256Mi}}
 ---
@@ -130,12 +130,12 @@ metadata: {name: sv-bob, namespace: boxe-e2e-sigv4}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: sv-static}}
+    metadata: {labels: {boxe.ai/profile: sv-static}}
     spec:
       runtimeClassName: kata-qemu
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -166,7 +166,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
       - {name: cfg, configMap: {name: sv-aws-config}}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1

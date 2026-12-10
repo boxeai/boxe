@@ -32,7 +32,7 @@ type Summary struct {
 	WarmPool string `json:"warmPool,omitempty"`
 
 	// Bound: a live pod in binding state Claimed for this claim
-	// (docs/dev/contracts/sandbox-binding.md), so the Sandbox has an identity.
+	// (internal/sandboxbinding), so the Sandbox has an identity.
 	Bound    bool   `json:"bound"`
 	State    string `json:"state"`
 	Sandbox  string `json:"sandbox,omitempty"`
@@ -47,7 +47,7 @@ type Summary struct {
 	SPIFFEID string `json:"spiffeID"`
 
 	// Labels are the labels policies select on: the bound pod's binding's,
-	// or before that the template's boxe.dev/ labels plus boxe.dev/sandbox
+	// or before that the template's boxe.ai/ labels plus boxe.ai/sandbox
 	// for the claim's name.
 	Labels map[string]string `json:"labels"`
 

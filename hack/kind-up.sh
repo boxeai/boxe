@@ -51,8 +51,8 @@ done
 # Taint the sandbox nodes so only workloads that tolerate it run there. New
 # nodes get this taint from the JoinConfiguration in deploy/kind/cluster.yaml;
 # this covers clusters created before that.
-kubectl --context "$CONTEXT" taint nodes -l boxe.dev/sandbox-node=true \
-  boxe.dev/sandbox-node=true:NoSchedule --overwrite >/dev/null
+kubectl --context "$CONTEXT" taint nodes -l boxe.ai/sandbox-node=true \
+  boxe.ai/sandbox-node=true:NoSchedule --overwrite >/dev/null
 
 # The control-plane node doubles as the node for platform services (controllers,
 # gateways), so it takes ordinary workloads.

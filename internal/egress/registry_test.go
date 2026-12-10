@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/installsettings"
 )
 
 type closerFunc func() error
@@ -18,13 +18,13 @@ func (f closerFunc) Close() error { return f() }
 // pinned identity; a dial error stops the gateway and closes what was
 // opened; no selection registers nothing.
 func TestDialProviders(t *testing.T) {
-	regs, err := credprovider.ParseProviders(`[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]`, "boxe.local")
+	regs, err := installsettings.ParseCredentialProviders(`[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]`, "boxe.local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var dialled []credprovider.Registration
+	var dialled []installsettings.ProviderRegistration
 	closed := 0
-	dial := func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
+	dial := func(r installsettings.ProviderRegistration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
 		dialled = append(dialled, r)
 		return &fakeProviderClient{}, closerFunc(func() error { closed++; return nil }), nil
 	}
@@ -32,7 +32,7 @@ func TestDialProviders(t *testing.T) {
 	if err != nil || len(closers) != 2 || len(dialled) != 2 {
 		t.Fatalf("%v %d %d", err, len(closers), len(dialled))
 	}
-	if reg.lookup("k8s.boxe.dev") == nil || reg.lookup("aws.boxe.dev") == nil || reg.lookup("vault.example.com") != nil {
+	if reg.lookup("k8s.boxe.ai") == nil || reg.lookup("aws.boxe.ai") == nil || reg.lookup("vault.example.com") != nil {
 		t.Fatal("registry by name")
 	}
 	if dialled[0].SPIFFEID.String() != "spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s" {
@@ -40,7 +40,7 @@ func TestDialProviders(t *testing.T) {
 	}
 
 	n := 0
-	failing := func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
+	failing := func(r installsettings.ProviderRegistration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
 		n++
 		if n == 2 {
 			return nil, nil, errors.New("bad target")

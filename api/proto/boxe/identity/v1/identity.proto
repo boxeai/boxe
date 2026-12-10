@@ -23,7 +23,7 @@ service IdentityService {
   // comes from the live objects.
   //
   // Every refusal carries a gRPC status code and exactly one
-  // google.rpc.ErrorInfo detail with domain "identity.boxe.dev", reason set
+  // google.rpc.ErrorInfo detail with domain "identity.boxe.ai", reason set
   // to the name of a FailureReason value, and metadata namespace and
   // sandbox_name.
   rpc MintSandboxToken(MintSandboxTokenRequest) returns (MintSandboxTokenResponse);

@@ -17,7 +17,7 @@
 //     nested container runs (kind's Kata handler sets
 //     privileged_without_host_devices);
 //   - the class labels select policies: an EgressPolicy selecting
-//     boxe.dev/class: sc-nonroot lets that Sandbox reach the origin, and a
+//     boxe.ai/class: sc-nonroot lets that Sandbox reach the origin, and a
 //     Sandbox of sc-root, with the same profile label, is denied;
 //   - identity is unchanged: the SPIFFE ID is
 //     spiffe://<td>/ns/<ns>/sandbox/<name>;
@@ -26,7 +26,7 @@
 //     ResourcesNotAllowed and no backend object or claim;
 //   - the use grant is enforced: a user without use on a class is refused
 //     at admission (boxe-sandbox-class-use), one with it is not;
-//   - nobody but agent-sandbox's controller may put boxe.dev/class on a
+//   - nobody but agent-sandbox's controller may put boxe.ai/class on a
 //     pod (boxe-class-label), and a cluster admin may write neither a
 //     template nor a claim that would carry it there (boxe-backend-writer).
 //
@@ -46,7 +46,7 @@ import (
 
 const (
 	scNS  = "boxe-e2e-sbclass"
-	scRes = "sandboxes.boxe.boxeai.github.io"
+	scRes = "sandboxes.boxe.ai"
 )
 
 func scAs(user, stdin string, args ...string) (string, error) {
@@ -73,7 +73,7 @@ func scGet(name, path string) string {
 
 // scBox is a boxe Sandbox named name with spec.
 func scBox(name, spec string) string {
-	return fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
+	return fmt.Sprintf("apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
 }
 
 // scReady waits for Sandbox name to be Ready and returns its pod.
@@ -96,7 +96,7 @@ func scExec(pod string, cmd ...string) (string, error) {
 func TestSandboxClass(t *testing.T) {
 	parallelSuite(t, guestMiB(3, 256)+guestMiB(1, 2048), scNS)
 	for _, pre := range [][]string{
-		{"get", "crd", "sandboxclasses.boxe.boxeai.github.io"},
+		{"get", "crd", "sandboxclasses.boxe.ai"},
 		{"get", "validatingadmissionpolicy", "boxe-sandbox-class-use"},
 		{"get", "validatingadmissionpolicy", "boxe-class-label"},
 	} {
@@ -113,7 +113,7 @@ func TestSandboxClass(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", scNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.ai", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
 	})
 	e2eCreateSandboxNS(t, scNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbclass/objects.yaml"); err != nil {
@@ -123,7 +123,7 @@ func TestSandboxClass(t *testing.T) {
 	waitServiceEndpoints(t, scNS, 2*time.Minute)
 	for _, c := range []string{"sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid"} {
 		crEventually(t, time.Minute, "class "+c+" Accepted", func() bool {
-			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.ai", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 			return strings.TrimSpace(out) == "True"
 		})
 	}
@@ -173,7 +173,7 @@ kind: SandboxTemplate
 metadata: {name: sc-forged}
 spec:
   podTemplate:
-    metadata: {labels: {boxe.dev/class: sc-nonroot}}
+    metadata: {labels: {boxe.ai/class: sc-nonroot}}
     spec: {containers: [{name: main, image: x}]}
 `
 		out, err := scAs("", y, "create", "--dry-run=server", "-f", "-")
@@ -191,13 +191,13 @@ spec:
   additionalPodMetadata: {labels: {` + labels + `}}
 `
 		}
-		out, err = scAs("", claim("boxe.dev/class: sc-nonroot"), "create", "--dry-run=server", "-f", "-")
+		out, err = scAs("", claim("boxe.ai/class: sc-nonroot"), "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-backend-writer", out, err)
 		out, err = scAs("", claim("app: x"), "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-backend-writer", out, err)
 		pod := `apiVersion: v1
 kind: Pod
-metadata: {name: sc-forged, labels: {boxe.dev/class: sc-nonroot}}
+metadata: {name: sc-forged, labels: {boxe.ai/class: sc-nonroot}}
 spec: {containers: [{name: main, image: x}]}
 `
 		out, err = scAs("", pod, "create", "--dry-run=server", "-f", "-")
@@ -228,7 +228,7 @@ spec: {containers: [{name: main, image: x}]}
 		// The rendered pod: Kata, no token, the class label, the trust
 		// bundle.
 		got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o",
-			`jsonpath={.spec.runtimeClassName} {.spec.automountServiceAccountToken} {.metadata.labels.boxe\.dev/class} {.metadata.labels.boxe\.dev/profile}`))
+			`jsonpath={.spec.runtimeClassName} {.spec.automountServiceAccountToken} {.metadata.labels.boxe\.ai/class} {.metadata.labels.boxe\.ai/profile}`))
 		if got != "kata-qemu false sc-nonroot sc-e2e" {
 			t.Errorf("pod %q", got)
 		}
@@ -238,10 +238,6 @@ spec: {containers: [{name: main, image: x}]}
 		// Identity unchanged.
 		if got, want := scGet("sc-nr", "{.status.spiffeID} {.status.phase} {.status.class.name}"), "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-nr Ready sc-nonroot"; got != want {
 			t.Errorf("status %q, want %q", got, want)
-		}
-		creator := scGet("sc-nr", `{.metadata.annotations.boxe\.dev/creator}`)
-		if got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o", `jsonpath={.metadata.annotations.boxe\.dev/creator}`)); got != creator || got == "" {
-			t.Errorf("pod stamp %q, Sandbox's %q", got, creator)
 		}
 		// Selected by its class label: the origin answers.
 		if got := scGet("sc-nr", "{.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted}"); got != "sc-nonroot=True" {
@@ -335,7 +331,7 @@ spec: {containers: [{name: main, image: x}]}
 	t.Run("class-change", func(t *testing.T) {
 		uid := scGet("sc-nr", "{.metadata.uid}")
 		before := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))
-		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.boxeai.github.io", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.ai", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
 		time.Sleep(5 * time.Second)

@@ -8,15 +8,15 @@ import _ "embed"
 
 // EgressPolicies is the EgressPolicy CustomResourceDefinition manifest.
 //
-//go:embed boxe.boxeai.github.io_egresspolicies.yaml
+//go:embed boxe.ai_egresspolicies.yaml
 var EgressPolicies []byte
 
 // Sandboxes is the boxe Sandbox CustomResourceDefinition manifest.
 //
-//go:embed boxe.boxeai.github.io_sandboxes.yaml
+//go:embed boxe.ai_sandboxes.yaml
 var Sandboxes []byte
 
 // SandboxClasses is the SandboxClass CustomResourceDefinition manifest.
 //
-//go:embed boxe.boxeai.github.io_sandboxclasses.yaml
+//go:embed boxe.ai_sandboxclasses.yaml
 var SandboxClasses []byte

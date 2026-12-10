@@ -8,13 +8,13 @@ metadata: {name: gw-a, namespace: boxe-e2e-gateway}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: gw-a}}
+    metadata: {labels: {boxe.ai/profile: gw-a}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main
@@ -30,8 +30,8 @@ spec:
         projected:
           sources:
           - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
       - name: upstream-ca
         configMap: {name: gw-upstream-ca}
 ---
@@ -51,13 +51,13 @@ metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: gw-a}}
+    metadata: {labels: {boxe.ai/profile: gw-a}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main
@@ -73,8 +73,8 @@ spec:
         projected:
           sources:
           - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
       - name: upstream-ca
         configMap: {name: gw-upstream-ca}
 ---
@@ -94,13 +94,13 @@ metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: gw-none}}
+    metadata: {labels: {boxe.ai/profile: gw-none}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main
@@ -116,8 +116,8 @@ spec:
         projected:
           sources:
           - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
       - name: upstream-ca
         configMap: {name: gw-upstream-ca}
 ---

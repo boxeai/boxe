@@ -68,13 +68,13 @@ func sandboxOf(o *unstructured.Unstructured) *v1alpha1.Sandbox {
 }
 
 // classSpec is SandboxClass coding: NonRoot, label
-// boxe.dev/profile: coding, image allowed only under ghcr.io/acme/.
+// boxe.ai/profile: coding, image allowed only under ghcr.io/acme/.
 func classSpec() map[string]any {
 	return map[string]any{
 		"runtimeClassName": "kata-qemu",
 		"image":            map[string]any{"default": "python:3.13-alpine", "allowed": []any{"ghcr.io/acme/"}},
 		"resources":        map[string]any{"default": map[string]any{"cpu": "1", "memory": "256Mi"}, "max": map[string]any{"memory": "1Gi"}},
-		"labels":           map[string]any{"boxe.dev/profile": "coding"},
+		"labels":           map[string]any{"boxe.ai/profile": "coding"},
 		"env":              []any{map[string]any{"name": "MODE", "value": "agent"}},
 	}
 }
@@ -268,10 +268,10 @@ func TestCreatesTheClaim(t *testing.T) {
 		}
 	}
 	tm, _ := w.dyn.Resource(sandboxbinding.TemplateGVR).Namespace(ns).Get(context.Background(), poolName, metav1.GetOptions{})
-	if l, _, _ := unstructured.NestedStringMap(tm.Object, "spec", "podTemplate", "metadata", "labels"); l["boxe.dev/class"] != "coding" || l["boxe.dev/profile"] != "coding" {
+	if l, _, _ := unstructured.NestedStringMap(tm.Object, "spec", "podTemplate", "metadata", "labels"); l["boxe.ai/class"] != "coding" || l["boxe.ai/profile"] != "coding" {
 		t.Fatalf("pod labels %v", l)
 	}
-	if st.Labels["boxe.dev/class"] != "coding" {
+	if st.Labels["boxe.ai/class"] != "coding" {
 		t.Fatalf("before binding, the rendered template's labels: %+v", st)
 	}
 }
@@ -473,7 +473,7 @@ func TestReady(t *testing.T) {
 	yes := true
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: sbxName, UID: podUID,
-			Labels:          map[string]string{"boxe.dev/profile": "coding", "boxe.dev/class": "coding", sandboxbinding.LabelClaimUID: claimUID},
+			Labels:          map[string]string{"boxe.ai/profile": "coding", "boxe.ai/class": "coding", sandboxbinding.LabelClaimUID: claimUID},
 			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: name},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: sbxName, UID: sbxUID, Controller: &yes}}},
 		Spec: corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main"}}},

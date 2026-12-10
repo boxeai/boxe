@@ -13,7 +13,7 @@ kubernetesProvider:
     data:
       trustDomain: boxe.local
       sandboxRuntimeClasses: kata-qemu
-      credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+      credentialProviders: '[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]'
 tests:
 - it: upgrades with the same settings
   asserts:

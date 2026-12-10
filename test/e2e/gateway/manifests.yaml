@@ -10,11 +10,11 @@
 #   gw-attacker  answers as "attacker": gw-attacker:443. The Guest dials its
 #                IP with an allowed server name; the gateway must ignore it.
 #
-# The client stands in for the node Tunnel on boxe-worker (see
+# The client stands in for boxe-forwarder on boxe-worker (see
 # test/e2e/gateway/client).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gateway, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-gateway, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -122,6 +122,6 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem

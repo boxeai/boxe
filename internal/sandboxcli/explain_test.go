@@ -27,7 +27,7 @@ func TestResolveSandboxPoliciesFromStatus(t *testing.T) {
 	if sp.Namespace != testNS {
 		t.Fatalf("namespace = %q, want %q", sp.Namespace, testNS)
 	}
-	if sp.Labels["boxe.dev/profile"] != "coding" || sp.Labels["boxe.dev/sandbox"] != testClaim {
+	if sp.Labels["boxe.ai/profile"] != "coding" || sp.Labels["boxe.ai/sandbox"] != testClaim {
 		t.Fatalf("labels = %v", sp.Labels)
 	}
 	if len(sp.Policies) != 1 || sp.Policies[0].Name != "coding" {
@@ -52,11 +52,11 @@ func TestResolveSandboxPoliciesFallbacksAndInvalid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ResolveSandboxPolicies: %v", err)
 		}
-		if sp.Labels["boxe.dev/profile"] != "coding" || sp.Labels["boxe.dev/sandbox"] != testClaim {
+		if sp.Labels["boxe.ai/profile"] != "coding" || sp.Labels["boxe.ai/sandbox"] != testClaim {
 			t.Fatalf("labels = %v", sp.Labels)
 		}
 		if _, hasNonBoxe := sp.Labels["app"]; hasNonBoxe {
-			t.Fatalf("non-boxe.dev/ label leaked: %v", sp.Labels)
+			t.Fatalf("non-boxe.ai/ label leaked: %v", sp.Labels)
 		}
 	})
 
@@ -72,7 +72,7 @@ func TestResolveSandboxPoliciesFallbacksAndInvalid(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ResolveSandboxPolicies: %v", err)
 		}
-		if sp.Labels["boxe.dev/class"] != "coding" || sp.Labels["boxe.dev/profile"] != "coding" || sp.Labels["boxe.dev/sandbox"] != testClaim {
+		if sp.Labels["boxe.ai/class"] != "coding" || sp.Labels["boxe.ai/profile"] != "coding" || sp.Labels["boxe.ai/sandbox"] != testClaim {
 			t.Fatalf("labels = %v", sp.Labels)
 		}
 	})
@@ -89,13 +89,13 @@ func TestResolveSandboxPoliciesFallbacksAndInvalid(t *testing.T) {
 	})
 
 	t.Run("unknown field on cluster policy recorded in Invalid", func(t *testing.T) {
-		sb := boxeObj(t, v1alpha1.SandboxStatus{Labels: map[string]string{"boxe.dev/class": "coding"}})
+		sb := boxeObj(t, v1alpha1.SandboxStatus{Labels: map[string]string{"boxe.ai/class": "coding"}})
 		badPol := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": v1alpha1.GroupVersion.String(),
 			"kind":       "EgressPolicy",
 			"metadata":   map[string]any{"name": "bad", "namespace": testNS},
 			"spec": map[string]any{
-				"sandboxSelector": map[string]any{"matchLabels": map[string]any{"boxe.dev/class": "coding"}},
+				"sandboxSelector": map[string]any{"matchLabels": map[string]any{"boxe.ai/class": "coding"}},
 				"rules": []any{map[string]any{
 					"https": map[string]any{
 						"hosts":      []any{"bad.example.com"},

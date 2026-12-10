@@ -6,20 +6,20 @@
 # all on SandboxClaims or agent-sandbox Sandboxes, and cannot create
 # templates or Events, or impersonate anyone.
 #
-# The class is an admin's: it sets the boxe.dev/ label the policy selects
-# on (and boxe sets boxe.dev/class). The EgressPolicy allows plain HTTP to the origin only.
+# The class is an admin's: it sets the boxe.ai/ label the policy selects
+# on (and boxe sets boxe.ai/class). The EgressPolicy allows plain HTTP to the origin only.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-sbcli, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-sbcli, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [sbc-e2e]
   verbs: [use]
@@ -29,7 +29,7 @@ rules:
 - apiGroups: [""]
   resources: [pods/exec]
   verbs: [create, get]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies]
   verbs: [get, list]
 ---
@@ -39,20 +39,20 @@ metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sbc-user}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: sbc-alice}]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: sbc-e2e}
 spec:
   runtimeClassName: kata-qemu
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 500m, memory: 256Mi}}
-  labels: {boxe.dev/profile: sbc-e2e}
+  labels: {boxe.ai/profile: sbc-e2e}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: sbc, namespace: boxe-e2e-sbcli}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sbc-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: sbc-e2e}}
   rules:
   - http: {hosts: [sbc-origin.boxe-e2e-sbcli.svc.cluster.local]}
 ---

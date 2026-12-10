@@ -6,13 +6,13 @@
 #   kubectl -n research create rolebinding sandbox-user-alice --role=sandbox-user --user=alice@example.com
 apiVersion: v1
 kind: Namespace
-metadata: {name: research, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: research, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sandbox-user, namespace: research}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
 - apiGroups: [""]
@@ -21,6 +21,6 @@ rules:
 - apiGroups: [""]
   resources: [pods/exec]
   verbs: [create, get]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies]
   verbs: [get, list]

@@ -12,19 +12,19 @@ Core rules: **default deny** (no matching policy = no egress, DNS included), **a
 
 ## 1. Select Sandboxes
 
-Policies match only `boxe.dev/` labels (set by admin `SandboxClass`es or derived from identity — never writable by Sandbox creators):
+Policies match only `boxe.ai/` labels (set by admin `SandboxClass`es or derived from identity — never writable by Sandbox creators):
 
-- `boxe.dev/class: <class>` — every Sandbox of one class.
-- Class `labels` (e.g. `boxe.dev/profile: coding`) — group multiple classes.
-- `boxe.dev/sandbox: <name>` — one Sandbox (derived from identity, never on the pod).
+- `boxe.ai/class: <class>` — every Sandbox of one class.
+- Class `labels` (e.g. `boxe.ai/profile: coding`) — group multiple classes.
+- `boxe.ai/sandbox: <name>` — one Sandbox (derived from identity, never on the pod).
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: coding-agent, namespace: research}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: coding}
+    matchLabels: {boxe.ai/profile: coding}
   rules: []
 ```
 
@@ -50,7 +50,7 @@ Host patterns are exact (`api.anthropic.com`), single-label wildcard (`*.github.
       effects:
         replaceHeaders:
         - header: x-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   - tlsPassthrough:
       hosts: [pinned.example.com]
       ports: [443]
@@ -77,8 +77,8 @@ Fix credential conflicts between a namespace-wide policy and an agent-specific p
 ```yaml
 sandboxSelector:
   matchExpressions:
-  - {key: boxe.dev/class, operator: Exists}
-  - {key: boxe.dev/profile, operator: NotIn, values: [coding]}
+  - {key: boxe.ai/class, operator: Exists}
+  - {key: boxe.ai/profile, operator: NotIn, values: [coding]}
 ```
 
 ## 4. Test and lint offline
@@ -87,7 +87,7 @@ sandboxSelector:
 
 ```shell
 boxectl explain -f examples/egress-policies/coding-agent.yaml -n research \
-  -l boxe.dev/profile=coding POST https://api.anthropic.com/v1/messages
+  -l boxe.ai/profile=coding POST https://api.anthropic.com/v1/messages
 boxectl test examples/egress-policies/coding-agent.tests.yaml
 boxectl lint --fail-on warning -f examples/egress-policies/
 ```
@@ -99,11 +99,11 @@ policies: [coding-agent.yaml]
 namespace: research
 tests:
 - name: model API with injected key
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     template: /v1/messages
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   deny:
   - {request: GET https://api.anthropic.com/v1/models, reason: NoMatchingRoute}
   - {request: POST https://api.anthropic.com/v1/messages/../models, reason: PathNotCanonical}

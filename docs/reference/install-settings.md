@@ -16,7 +16,7 @@ Read once at container start (missing keys block startup and fail `boxe-sandbox-
 |---|---|---|
 | `trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
 | `sandboxRuntimeClasses` | `kata-qemu` | Comma-separated allowed Kata `RuntimeClass`es (enforced by admission, `boxe-controller`, `boxe-egress`, `boxe-identity`). |
-| `credentialProviders` | `[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]` | JSON object/array of enabled providers ([details](./credential-providers.md#selecting-providers-credentialproviders)). |
+| `credentialProviders` | `[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]` | JSON object/array of enabled providers ([details](./credential-providers.md#selecting-providers-credentialproviders)). |
 
 ## Component flags
 
@@ -32,14 +32,14 @@ Common operator-tunable flags (Envoy timeouts/buffers live in `deploy/charts/box
 
 ## Labels, annotations, and taints
 
-Policies select Sandboxes only on `boxe.dev/` labels; all other pod labels are ignored.
+Policies select Sandboxes only on `boxe.ai/` labels; all other pod labels are ignored.
 
 | Key | Target | Meaning & enforcement |
 |---|---|---|
-| `boxe.dev/class` | Label on Sandbox pods/templates | SandboxClass name. Set only by `boxe-controller` / `agent-sandbox` (`boxe-class-label`). |
-| `boxe.dev/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. |
-| `boxe.dev/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
-| `boxe.dev/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
-| `boxe.dev/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |
-| `boxe.dev/sandbox-node` | Node label (`"true"`) + taint (`NoSchedule`) | Dedicates nodes to Sandbox microVMs. |
-| `boxe.dev/credential-client`, `boxe.dev/trust-bundle`, `boxe.dev/token-key-pool`, `boxe.dev/ca-root`, `boxe.dev/ca-intermediate`, `app.kubernetes.io/part-of` | Internal `boxe-system` metadata | Internal NetworkPolicy targeting and bundle/pool/CA markers. |
+| `boxe.ai/class` | Label on Sandbox pods/templates | SandboxClass name. Set only by `boxe-controller` / `agent-sandbox` (`boxe-class-label`). |
+| `boxe.ai/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. |
+| `boxe.ai/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
+| `boxe.ai/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
+| `boxe.ai/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |
+| `boxe.ai/sandbox-node` | Node label (`"true"`) + taint (`NoSchedule`) | Dedicates nodes to Sandbox microVMs. |
+| `boxe.ai/credential-client`, `boxe.ai/trust-bundle`, `boxe.ai/token-key-pool`, `boxe.ai/ca-root`, `boxe.ai/ca-intermediate`, `app.kubernetes.io/part-of` | Internal `boxe-system` metadata | Internal NetworkPolicy targeting and bundle/pool/CA markers. |
