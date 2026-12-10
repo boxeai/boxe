@@ -18,53 +18,46 @@ cosign verify ghcr.io/boxeai/boxe/boxe:<version> \
 
 ## Prerequisites
 
-| Requirement | Notes |
-|---|---|
-| Helm 4, Flux, or Argo CD | Installed with server-side apply. |
-| Kubernetes 1.37+ | Requires GA `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`. |
-| Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs). On kind clusters whose Docker host uses `systemd-resolved`, also set `bpf.hostLegacyRouting=true` so kind's `DOCKER_OUTPUT` DNS DNAT works. |
-| Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). **Sandbox-node prerequisite:** set `privileged_without_host_devices = true` on the containerd Kata handler (default in `kata-deploy`) before enabling `Privileged` classes. |
-| agent-sandbox (core + extensions) | Pod lifecycle backend. |
-| cert-manager 1.17+ (with webhook) | Issues boxe's two CA roots and renewing intermediates (`component-identity`, `egress-mitm`). |
-| Separate sandbox and platform nodes | Sandbox nodes: label `boxe.dev/sandbox-node=true` and taint `boxe.dev/sandbox-node=true:NoSchedule`. Zero boxe DaemonSets run on sandbox nodes; gateways and controllers run on non-sandbox nodes. |
+Install and manage cluster prerequisites with your normal tooling (Helm, Flux, Argo CD, Terraform, or cloud add-ons). boxe requires the following versions and settings:
 
-### Install the prerequisites
+### Cluster and nodes
 
-On a fresh cluster without Cilium, Kata, agent-sandbox, or cert-manager, install the tested versions:
+- **Kubernetes 1.37+** with GA `ClusterTrustBundle` (including volume projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`.
+- **Helm 4, Flux, or Argo CD** configured for server-side apply.
+- **Separate sandbox and platform nodes:**
+  - Dedicate nodes for Sandbox microVMs with label `boxe.dev/sandbox-node=true` and taint `boxe.dev/sandbox-node=true:NoSchedule`.
+  - Run boxe's gateways, controllers, Credential Providers, `agent-sandbox`, and `cert-manager` on non-sandbox nodes. Zero boxe DaemonSets run on sandbox nodes.
 
-```shell
-helm repo add cilium https://helm.cilium.io
-helm repo update cilium
-helm upgrade --install cilium cilium/cilium --version 1.20.5 \
-  --namespace kube-system --wait --timeout 10m \
-  --set kubeProxyReplacement=true \
-  --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
-  --set ipam.mode=kubernetes --set operator.replicas=1 \
-  --set bpf.masquerade=true --set bpf.hostLegacyRouting=true \
-  --set socketLB.hostNamespaceOnly=true \
-  --set hubble.relay.enabled=false --set hubble.ui.enabled=false
-kubectl -n kube-system rollout status ds/cilium --timeout=5m
-cat > kata-values.yaml <<'EOF'
-deploymentMode: daemonset
-nodeSelector: {boxe.dev/sandbox-node: "true"}
-tolerations:
-- {key: boxe.dev/sandbox-node, operator: Exists}
-shims:
-  disableAll: true
-  qemu: {enabled: true}
-defaultShim: {amd64: qemu, arm64: qemu}
-EOF
-helm upgrade --install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.4.0 \
-  --namespace kube-system -f kata-values.yaml --wait --timeout 15m
-kubectl -n kube-system rollout status ds/kata-deploy --timeout=15m
-kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
-kubectl apply --server-side -f https://github.com/cert-manager/cert-manager/releases/download/v1.20.2/cert-manager.yaml
-kubectl -n agent-sandbox-system rollout status deploy --timeout=180s
-kubectl -n cert-manager rollout status deploy --timeout=180s
-kubectl get runtimeclass kata-qemu
-```
+### Cilium (1.20+)
 
-A pinned copy of the agent-sandbox manifest lives under `deploy/agent-sandbox/`, and the Kata values in [`deploy/kata/values.yaml`](../deploy/kata/values.yaml). [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh) pins the cert-manager version and the manifest's SHA256, and checks it before applying.
+Cilium enforces boxe's `boxe-fence` `NetworkPolicy` at the pod boundary.
+
+- Keep standard Kubernetes `NetworkPolicy` enforcement enabled (Cilium's default).
+- Set **`socketLB.hostNamespaceOnly=true`** (required whenever Cilium's socket-level load balancing is enabled, including kube-proxy replacement). Guest sockets live in the microVM kernel where host socket-LB hooks cannot see them; without this, ClusterIP Services such as `boxe-egress:8443` fail from inside Kata VMs.
+
+### Kata Containers
+
+Kata provides the microVM boundary for Sandbox pods.
+
+- Scope Kata node components to sandbox nodes (`boxe.dev/sandbox-node: "true"` nodeSelector and toleration for taint `boxe.dev/sandbox-node`) and expose at least one microVM `RuntimeClass` (for example `kata-qemu` or `kata-clh`).
+- Set **`privileged_without_host_devices = true`** on containerd's Kata runtime handler before enabling `Privileged` `SandboxClass`es (the default in `kata-deploy`; verify on sandbox nodes).
+- List every exposed `RuntimeClass` you want Sandboxes to use in `settings.sandboxRuntimeClasses` when installing boxe.
+
+### agent-sandbox (core + extensions)
+
+Pod lifecycle backend managed by `boxe-controller`.
+
+- Install **both core and extensions** (boxe renders `SandboxTemplate`, `SandboxWarmPool`, and `SandboxClaim`).
+- Keep the default controller identity `system:serviceaccount:agent-sandbox-system:agent-sandbox-controller` (enforced by boxe's admission policies).
+
+### cert-manager (1.17+)
+
+Issues boxe's two CA roots, renewing intermediates (`component-identity`, `egress-mitm`), and component mTLS certificates.
+
+- Install with the **webhook enabled**.
+- Keep the default controller identity `system:serviceaccount:cert-manager:cert-manager` (enforced by `boxe-ca-issuer-guard`).
+
+For a working reference setup on kind, see [`hack/cilium-up.sh`](../hack/cilium-up.sh), [`deploy/kata/values.yaml`](../deploy/kata/values.yaml), `deploy/agent-sandbox/`, and [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh).
 
 ## Choose the install settings
 
