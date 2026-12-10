@@ -248,6 +248,8 @@ func watchLoop(
 					if relevant(ev) {
 						trigger()
 					}
+				case watch.Bookmark:
+					// Ignore watch bookmarks.
 				case watch.Error:
 					log.Warn("watch error event; reconnecting", "resource", what, "object", ev.Object)
 					wi.Stop()
