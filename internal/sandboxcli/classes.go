@@ -31,8 +31,9 @@ var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 type CreateRequest struct {
 	Namespace string            `json:"namespace"`
 	Name      string            `json:"name"`
-	Class     string            `json:"className"`
-	Image     string            `json:"image,omitempty"`
+	Class        string            `json:"className"`
+	FromSnapshot string            `json:"fromSnapshot,omitempty"`
+	Image        string            `json:"image,omitempty"`
 	Command   []string          `json:"command,omitempty"`
 	Args      []string          `json:"args,omitempty"`
 	Env       []v1alpha1.EnvVar `json:"env,omitempty"`
@@ -43,6 +44,10 @@ type CreateRequest struct {
 // Spec is the boxe Sandbox spec the request asks for.
 func (r CreateRequest) Spec() v1alpha1.SandboxSpec {
 	s := v1alpha1.SandboxSpec{ClassName: r.Class, Image: r.Image, Env: r.Env}
+	if r.FromSnapshot != "" {
+		snap := r.FromSnapshot
+		s.FromSnapshot = &snap
+	}
 	for _, a := range r.Command {
 		s.Command = append(s.Command, v1alpha1.CommandArg(a))
 	}

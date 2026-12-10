@@ -74,7 +74,7 @@ func TestCreateFlagSet(t *testing.T) {
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "from-snapshot", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
