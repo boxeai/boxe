@@ -26,6 +26,7 @@ import (
 
 	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/h2conn"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
@@ -60,13 +61,9 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	egressAddr := fs.String("egress-addr", os.Getenv("BOXE_EGRESS_ADDR"), "boxe-egress address (host:port, default $BOXE_EGRESS_ADDR)")
 	trustDomain := fs.String("trust-domain", defaultTD, "SPIFFE trust domain")
-	installNS := fs.String("namespace", "boxe-system", "install namespace of boxe-egress")
 	tokenFile := fs.String("token-file", "/var/run/boxe-forwarder/token", "projected serviceAccountToken file (audience boxe-egress)")
 	caFile := fs.String("ca-file", "/var/run/boxe-forwarder/ca.pem", "component identity CA trust bundle")
-	tcpListen := fs.String("tcp-listen", ":15001", "local TCP redirect listen address")
-	dnsListen := fs.String("dns-listen", ":15053", "local DNS (UDP+TCP) redirect listen address")
 	healthListen := fs.String("health-listen", "127.0.0.1:15021", "loopback HTTP /readyz listen address")
-	noNFT := fs.Bool("no-nft", false, "do not install nftables rules (for tests)")
 	_ = fs.Parse(args)
 
 	if *egressAddr == "" {
@@ -75,13 +72,11 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 	f, err := newForwarder(forwarderConfig{
 		EgressAddr:   *egressAddr,
 		TrustDomain:  *trustDomain,
-		InstallNS:    *installNS,
 		TokenFile:    *tokenFile,
 		CAFile:       *caFile,
-		TCPListen:    *tcpListen,
-		DNSListen:    *dnsListen,
+		TCPListen:    ":15001",
+		DNSListen:    ":15053",
 		HealthListen: *healthListen,
-		NoNFT:        *noNFT,
 		Log:          log,
 	})
 	if err != nil {
@@ -123,7 +118,6 @@ func probeReady(addr string, timeout time.Duration) error {
 type forwarderConfig struct {
 	EgressAddr      string
 	TrustDomain     string
-	InstallNS       string
 	TokenFile       string
 	CAFile          string
 	TCPListen       string
@@ -175,10 +169,7 @@ func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 	if err := spiffeid.ValidateTrustDomain(cfg.TrustDomain); err != nil {
 		return nil, err
 	}
-	if cfg.InstallNS == "" {
-		cfg.InstallNS = "boxe-system"
-	}
-	gwID, err := spiffeid.Component(cfg.TrustDomain, cfg.InstallNS, "boxe-egress")
+	gwID, err := spiffeid.Component(cfg.TrustDomain, installsettings.Namespace, "boxe-egress")
 	if err != nil {
 		return nil, err
 	}

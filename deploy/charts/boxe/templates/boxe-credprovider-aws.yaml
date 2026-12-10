@@ -78,7 +78,6 @@ spec:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
         - credprovider-aws
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081

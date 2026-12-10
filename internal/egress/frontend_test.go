@@ -354,15 +354,15 @@ func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
 	dns := dnsrelay.New(dnsrelay.Config{Policies: w.policies, Events: dnsEvents})
 
 	fe, err := NewFrontend(FrontendConfig{
-		ServerTLS:         &tls.Config{Certificates: []tls.Certificate{cert}},
-		Auth:              w.auth(),
-		DNS:               dns,
-		DNSRequestsPerSec: 0.001,
-		DNSRequestsBurst:  2,
+		ServerTLS: &tls.Config{Certificates: []tls.Certificate{cert}},
+		Auth:      w.auth(),
+		DNS:       dns,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A DNS budget of two queries, so the third is rate limited.
+	fe.limiter = newFrontendLimiter(maxConnsPerIP, maxConnsPerPod, maxStreamsPerPod, requestsPerSecPod, requestsBurstPod, 0.001, 2)
 	feLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

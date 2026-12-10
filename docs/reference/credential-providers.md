@@ -38,7 +38,7 @@ Key `credentialProviders` in immutable ConfigMap `boxe-system/boxe-install` (fla
 - **URIs:** `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` (`FetchSecret`) or `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` (`FetchAWSCredentials`, reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`; ignores `AWS_SESSION_TOKEN`).
 - **Checks (in order, pre-read):** caller is `boxe-egress` (`UNAUTHENTICATED`) → URI/path valid (`INVALID_ARGUMENT`) → Sandbox SPIFFE ID valid (`INVALID_ARGUMENT`) → namespace policy allows (`PERMISSION_DENIED`) → GET Secret (missing/denied both return `PERMISSION_DENIED` to prevent existence probing) → key present (`NOT_FOUND`) → static key format (`FAILED_PRECONDITION`).
 - **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"`.
-- **Key flags (`boxe credprovider-k8s`):** `--namespace`, `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
+- **Key flags (`boxe credprovider-k8s`):** `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
 
 ### The namespace policy
 
@@ -70,8 +70,8 @@ Grants are additive across entries.
 | `--sts-duration` | `1h` | STS session lifetime (15 m–12 h; must be ≤ role max session duration). |
 | `--token-lifetime` | `10m` | Sandbox Token lifetime (5–60 m). |
 | `--refresh-before` | `5m` | Refresh cached role creds when remaining lifetime falls below this. |
-| `--identity-addr` | `boxe-identity.<ns>.svc:9443` | `boxe-identity` gRPC endpoint (mTLS SPIFFE-pinned). |
-| `--namespace`, `--trust-domain`, `--listen`, `--health-listen`, `--cert-file`, `--key-file`, `--trust-bundle` | same as k8s provider | Standard component flags. |
+| `--identity-addr` | `boxe-identity.boxe-system.svc:9443` | `boxe-identity` gRPC endpoint (mTLS SPIFFE-pinned). |
+| `--trust-domain`, `--listen`, `--health-listen`, `--cert-file`, `--key-file`, `--trust-bundle` | same as k8s provider | Standard component flags. |
 
 ## SigV4 at the gateway
 

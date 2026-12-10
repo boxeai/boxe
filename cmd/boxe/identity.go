@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -57,17 +56,11 @@ func runIdentity(ctx context.Context, args []string, log *slog.Logger) error {
 type identityCommon struct {
 	kubeconfig  string
 	kubecontext string
-	namespace   string
 	tokenSecret string
 }
 
 func (c *identityCommon) register(fs *flag.FlagSet) {
-	ns := os.Getenv("POD_NAMESPACE")
-	if ns == "" {
-		ns = "boxe-system"
-	}
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	fs.StringVar(&c.namespace, "namespace", ns, "install namespace")
 	fs.StringVar(&c.kubecontext, "context", "", "kubeconfig context; empty means the current one")
 	fs.StringVar(&c.tokenSecret, "token-key-secret", "boxe-identity-token-keys", "name of the token signing key pool Secret")
 }
@@ -96,11 +89,11 @@ func runIdentityInit(ctx context.Context, args []string, log *slog.Logger) error
 	if err != nil {
 		return err
 	}
-	keys, created, err := sandboxtoken.EnsureSecret(ctx, cs, c.namespace, c.tokenSecret, sandboxtoken.KeyBits)
+	keys, created, err := sandboxtoken.EnsureSecret(ctx, cs, installsettings.Namespace, c.tokenSecret, sandboxtoken.KeyBits)
 	if err != nil {
 		return err
 	}
-	log.Info("token key pool Secret ready", "secret", c.namespace+"/"+c.tokenSecret, "created", created, "active", keys.Active, "keys", len(keys.Keys))
+	log.Info("token key pool Secret ready", "secret", installsettings.Namespace+"/"+c.tokenSecret, "created", created, "active", keys.Active, "keys", len(keys.Keys))
 	return nil
 }
 
@@ -117,7 +110,7 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
 	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
-	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
+	issuer := fs.String("issuer", "https://boxe-identity-issuer."+installsettings.Namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
 	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
 	issuerTLS := fs.String("issuer-tls-dir", "/var/run/boxe-identity/issuer-tls", "the issuer serving certificate's kubernetes.io/tls Secret, mounted (tls.crt: leaf and intermediate; tls.key); it must name the issuer's host")
 	issuerReload := fs.Duration("issuer-tls-reload", 30*time.Second, "how often the issuer serving certificate's files are re-read")
@@ -164,7 +157,7 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 		log.Error("issuer serving certificate not loaded; the issuer fails every handshake until it is", "err", err)
 	}
 	go servingCert.Every(ctx, *issuerReload)
-	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
+	tokenKeys := sandboxtoken.NewSecretWatcher(cs, installsettings.Namespace, c.tokenSecret)
 	go tokenKeys.Run(ctx)
 
 	reg := prometheus.NewRegistry()
@@ -176,7 +169,7 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 	go tokenHealth.Run(ctx, *healthInterval)
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 
-	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, allowedRC)
+	srv, err := identity.NewServer(*trustDomain, installsettings.Namespace, cs, mc, allowedRC)
 	if err != nil {
 		return err
 	}
@@ -237,7 +230,7 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 		gs.GracefulStop()
 	}()
 
-	log.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "token_secret", c.namespace+"/"+c.tokenSecret,
+	log.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "token_secret", installsettings.Namespace+"/"+c.tokenSecret,
 		"trust_domain", *trustDomain, "issuer", *issuer, "issuer_listen", *issuerListen, "issuer_tls_dir", *issuerTLS,
 		"metrics_listen", *metricsListen, "sandbox_runtime_classes", allowedRC)
 	return gs.Serve(lis)

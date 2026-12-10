@@ -120,7 +120,7 @@ template:
     - name: init
       image: {{ include "boxe.image" . }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [identity, init, --namespace=boxe-system, --token-key-secret=boxe-identity-token-keys]
+      args: [identity, init, --token-key-secret=boxe-identity-token-keys]
       # A 4096-bit RSA key is generated on first install.
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -208,7 +208,6 @@ spec:
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
         - identity
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         # Refuses a Sandbox Token to a Sandbox pod on any other RuntimeClass.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)

@@ -163,7 +163,6 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - extproc
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - --listen=127.0.0.1:9001
@@ -182,7 +181,6 @@ spec:
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         - {name: BOXE_CREDENTIAL_PROVIDERS, valueFrom: {configMapKeyRef: {name: boxe-install, key: credentialProviders}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
-        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log
         # counters (docs/reference/decision-events.md, Metrics). Envoy's own
         # stats are on health :15021/stats/prometheus.
@@ -201,10 +199,9 @@ spec:
       - name: certminter
         image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        args: [certminter, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
+        args: [certminter, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
-        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         ports: [{name: minter-health, containerPort: 8082}]
         readinessProbe:
           httpGet: {path: /readyz, port: minter-health}

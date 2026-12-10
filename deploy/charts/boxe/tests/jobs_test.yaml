@@ -19,17 +19,17 @@ tests:
   template: templates/boxe-identity.yaml
   documentSelector: &job {path: kind, value: Job}
   asserts:
-  - equal: {path: metadata.name, value: boxe-identity-init-550bc870}
+  - equal: {path: metadata.name, value: boxe-identity-init-c8db9fa6}
 - it: renames the Job when its image changes
   template: templates/boxe-identity.yaml
   documentSelector: *job
   set: {image.tag: v2}
   asserts:
-  - notEqual: {path: metadata.name, value: boxe-identity-init-550bc870}
+  - notEqual: {path: metadata.name, value: boxe-identity-init-c8db9fa6}
   - matchRegex: {path: metadata.name, pattern: '^boxe-identity-init-[0-9a-f]{8}$'}
 - it: renames the Job when its placement changes
   template: templates/boxe-identity.yaml
   documentSelector: *job
   set: {platform.nodeSelector: {pool: x}}
   asserts:
-  - notEqual: {path: metadata.name, value: boxe-identity-init-550bc870}
+  - notEqual: {path: metadata.name, value: boxe-identity-init-c8db9fa6}

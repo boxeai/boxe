@@ -44,20 +44,18 @@ import (
 // CONNECT and POST /dns-query), loopback ext_proc + LDS gRPC server
 // (127.0.0.1:9001), Envoy connection log follower, and Prometheus metrics.
 // Decision events go to stdout as JSON lines; other logs go to stderr.
+// recentTables is how long a handed-out policy table stays in Envoy without
+// a live Sandbox using it.
+const recentTables = 15 * time.Minute
+
 func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("extproc", flag.ExitOnError)
-	ns := os.Getenv("POD_NAMESPACE")
-	if ns == "" {
-		ns = "boxe-system"
-	}
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
-	installNS := fs.String("namespace", ns, "install namespace, part of boxe-egress's SPIFFE ID")
 	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required)")
 	listen := fs.String("listen", "127.0.0.1:9001", "gRPC listen address (ext_proc, LDS)")
 	frontendListen := fs.String("frontend-listen", ":8443", "TLS 1.3 + HTTP/2 front-end listen address for Sandbox forwarders")
 	envoyAddr := fs.String("envoy-addr", "127.0.0.1:8444", "loopback Envoy egress listener address")
-	dnsUpstreams := fs.String("dns-upstreams", "", "comma-separated IPv4[:port] DNS upstreams (empty: read /etc/resolv.conf)")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	connLog := fs.String("connection-log", "/var/run/boxe-egress/connlog/connections.log", "Envoy's connection log to follow (empty: none)")
@@ -67,13 +65,11 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
 	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
-	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
-	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
 	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one FetchSecret call; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
 	credProviders := fs.String("credential-providers", "", `the Credential Providers to call, as the install setting credentialProviders: a JSON object or array of {"enabled", "name", "address", "serviceAccount"}; {"enabled":false} selects none`)
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
-	identityAddr := fs.String("identity-addr", "boxe-identity."+ns+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxJwt rules (empty: none, and every such request is refused with 503)")
+	identityAddr := fs.String("identity-addr", "boxe-identity."+installsettings.Namespace+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxJwt rules (empty: none, and every such request is refused with 503)")
 	tokenTimeout := fs.Duration("token-timeout", egress.CredentialTimeout, "deadline of one MintSandboxToken call; at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	freshFlags := freshness.RegisterFlags(fs)
 	_ = fs.Parse(args)
@@ -96,10 +92,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("--sandbox-runtime-classes: %w", err)
 	}
-	if *installNS != installsettings.Namespace {
-		return fmt.Errorf("--namespace %q: CredentialProviders are pinned to service accounts of %s", *installNS, installsettings.Namespace)
-	}
-	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
+	self, err := spiffeid.Component(*trustDomain, installsettings.Namespace, "boxe-egress")
 	if err != nil {
 		return err
 	}
@@ -108,7 +101,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 
-	upstreams, err := loadDNSUpstreams(*dnsUpstreams)
+	upstreams, err := resolvConfUpstreams()
 	if err != nil {
 		return err
 	}
@@ -137,7 +130,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	go src.Watch(ctx)
 
-	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
+	tables := &egress.Tables{Log: log, Recent: recentTables, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
 	reg := decisionlog.NewRegistry()
 	fresh, err := freshFlags.New(nil, "boxe-egress", reg, log.With("component", "freshness"))
 	if err != nil {
@@ -173,8 +166,9 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	go tables.Run(ctx, time.Minute)
 
 	egressMetrics := decisionlog.NewMetrics(reg, "egress-gateway")
-	events := &egress.Events{W: os.Stdout, Instance: *instance, Metrics: egressMetrics}
-	dnsEvents := &dnsrelay.Events{W: os.Stdout, Instance: *instance, Metrics: egressMetrics.ForComponent(reg, "dns-relay")}
+	instance := os.Getenv("POD_NAME")
+	events := &egress.Events{W: os.Stdout, Instance: instance, Metrics: egressMetrics}
+	dnsEvents := &dnsrelay.Events{W: os.Stdout, Instance: instance, Metrics: egressMetrics.ForComponent(reg, "dns-relay")}
 	if *eventRate > 0 {
 		events.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}
 		dnsEvents.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}
@@ -235,7 +229,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 
 	tokens := &egress.Tokens{Timeout: *tokenTimeout}
 	if *identityAddr != "" {
-		identityID, err := spiffeid.Component(*trustDomain, *installNS, "boxe-identity")
+		identityID, err := spiffeid.Component(*trustDomain, installsettings.Namespace, "boxe-identity")
 		if err != nil {
 			return err
 		}
@@ -340,10 +334,9 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	return gs.Serve(lis)
 }
 
-func loadDNSUpstreams(flagVal string) ([]netip.AddrPort, error) {
-	if flagVal != "" {
-		return dnsrelay.ParseUpstreams(flagVal)
-	}
+// resolvConfUpstreams is the pod's own resolvers: the DNS relay forwards
+// the names a policy covers to them.
+func resolvConfUpstreams() ([]netip.AddrPort, error) {
 	f, err := os.Open("/etc/resolv.conf")
 	if err != nil {
 		return nil, fmt.Errorf("reading /etc/resolv.conf: %w", err)

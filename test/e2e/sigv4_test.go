@@ -256,8 +256,8 @@ us-east-1.amazonaws.com:53 {
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[
- {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
- {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+svEndpoint+`"},
+ {"op":"test","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=https://sts.amazonaws.com"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=`+svEndpoint+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--sts-ca-file=`+svCAPath+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"sim-ca","mountPath":"/var/run/sim-ca","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"sim-ca","configMap":{"name":"sv-sim-ca"}}}]`)

@@ -35,17 +35,18 @@ const (
 	HeaderTunnelID   = "x-boxe-tunnel-id"
 )
 
-// Default DoS / concurrency limits on :8443.
+// DoS and concurrency limits on :8443: per source IP before authentication,
+// per pod UID after it.
 const (
-	DefaultMaxConnsPerIP        = 16
-	DefaultMaxConnsPerPod       = 8
-	DefaultMaxStreamsPerPod     = 100
-	DefaultRequestsPerSecPod    = 200.0
-	DefaultRequestsBurstPod     = 400
-	DefaultDNSRequestsPerSecPod = 1000.0
-	DefaultDNSRequestsBurstPod  = 3000
-	DefaultHandshakeTimeout     = 10 * time.Second
-	DefaultUpstreamDialTimeout  = 5 * time.Second
+	maxConnsPerIP        = 16
+	maxConnsPerPod       = 8
+	maxStreamsPerPod     = 100
+	requestsPerSecPod    = 200.0
+	requestsBurstPod     = 400
+	dnsRequestsPerSecPod = 1000.0
+	dnsRequestsBurstPod  = 3000
+	handshakeTimeout     = 10 * time.Second
+	upstreamDialTimeout  = 5 * time.Second
 )
 
 // FrontendConfig configures boxe-extproc's :8443 front-end listener.
@@ -66,16 +67,6 @@ type FrontendConfig struct {
 	Events  *Events
 	Tracker *StreamTracker
 	Log     *slog.Logger
-
-	TableWait         time.Duration
-	HandshakeTimeout  time.Duration
-	MaxConnsPerIP     int
-	MaxConnsPerPod    int
-	MaxStreamsPerPod  int
-	RequestsPerSec    float64
-	RequestsBurst     int
-	DNSRequestsPerSec float64
-	DNSRequestsBurst  int
 }
 
 // Frontend terminates TLS 1.3 + HTTP/2 from Sandbox boxe-forwarder sidecars on
@@ -110,33 +101,6 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	if cfg.TableWait <= 0 {
-		cfg.TableWait = tableWait
-	}
-	if cfg.HandshakeTimeout <= 0 {
-		cfg.HandshakeTimeout = DefaultHandshakeTimeout
-	}
-	if cfg.MaxConnsPerIP <= 0 {
-		cfg.MaxConnsPerIP = DefaultMaxConnsPerIP
-	}
-	if cfg.MaxConnsPerPod <= 0 {
-		cfg.MaxConnsPerPod = DefaultMaxConnsPerPod
-	}
-	if cfg.MaxStreamsPerPod <= 0 {
-		cfg.MaxStreamsPerPod = DefaultMaxStreamsPerPod
-	}
-	if cfg.RequestsPerSec <= 0 {
-		cfg.RequestsPerSec = DefaultRequestsPerSecPod
-	}
-	if cfg.RequestsBurst <= 0 {
-		cfg.RequestsBurst = DefaultRequestsBurstPod
-	}
-	if cfg.DNSRequestsPerSec <= 0 {
-		cfg.DNSRequestsPerSec = DefaultDNSRequestsPerSecPod
-	}
-	if cfg.DNSRequestsBurst <= 0 {
-		cfg.DNSRequestsBurst = DefaultDNSRequestsBurstPod
-	}
 	var tlsCfg *tls.Config
 	if cfg.EnvoyTLS != nil {
 		tlsCfg = cfg.EnvoyTLS.Clone()
@@ -151,7 +115,7 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 			SendPingTimeout: 30 * time.Second,
 			PingTimeout:     15 * time.Second,
 		}),
-		limiter: newFrontendLimiter(cfg.MaxConnsPerIP, cfg.MaxConnsPerPod, cfg.MaxStreamsPerPod, cfg.RequestsPerSec, cfg.RequestsBurst, cfg.DNSRequestsPerSec, cfg.DNSRequestsBurst),
+		limiter: newFrontendLimiter(maxConnsPerIP, maxConnsPerPod, maxStreamsPerPod, requestsPerSecPod, requestsBurstPod, dnsRequestsPerSecPod, dnsRequestsBurstPod),
 	}, nil
 }
 
@@ -162,7 +126,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 		Handler:     http.HandlerFunc(f.serveHTTP),
 		IdleTimeout: 30 * time.Second,
 		HTTP2: http.HTTP2Config{
-			MaxConcurrentStreams: f.cfg.MaxStreamsPerPod + 64,
+			MaxConcurrentStreams: maxStreamsPerPod + 64,
 		},
 	})
 	defer func() {
@@ -197,7 +161,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 		go func(c net.Conn, ip netip.Addr) {
 			defer f.limiter.releaseIP(ip)
 			tc := tls.Server(c, srvTLS)
-			hctx, cancel := context.WithTimeout(ctx, f.cfg.HandshakeTimeout)
+			hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 			err := tc.HandshakeContext(hctx)
 			cancel()
 			if err != nil {
@@ -311,7 +275,7 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 	defer releaseStream()
 
 	table := NewTable(acc.Policy)
-	wctx, wcancel := context.WithTimeout(r.Context(), f.cfg.TableWait)
+	wctx, wcancel := context.WithTimeout(r.Context(), tableWait)
 	err := f.cfg.Tables.Ensure(wctx, table, acc.Policy)
 	wcancel()
 	if err != nil {
@@ -515,9 +479,9 @@ func (f *Frontend) dialEnvoy(ctx context.Context) (*http.ClientConn, error) {
 	if f.envoyTLS == nil {
 		return nil, errors.New("EnvoyTLS not configured")
 	}
-	dctx, cancel := context.WithTimeout(ctx, DefaultUpstreamDialTimeout)
+	dctx, cancel := context.WithTimeout(ctx, upstreamDialTimeout)
 	defer cancel()
-	raw, err := (&net.Dialer{Timeout: DefaultUpstreamDialTimeout, KeepAlive: 30 * time.Second}).DialContext(dctx, "tcp", f.cfg.EnvoyAddr)
+	raw, err := (&net.Dialer{Timeout: upstreamDialTimeout, KeepAlive: 30 * time.Second}).DialContext(dctx, "tcp", f.cfg.EnvoyAddr)
 	if err != nil {
 		return nil, fmt.Errorf("dialing loopback Envoy %s: %w", f.cfg.EnvoyAddr, err)
 	}

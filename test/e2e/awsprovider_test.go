@@ -276,8 +276,8 @@ data:
 	// The provider, pointed at the simulator's STS and its CA.
 	awpKubectl(t, "apply", "-f", installManifest(awpProvider+".yaml"))
 	awpKubectl(t, "-n", awpInstallNS, "patch", "deploy/"+awpProvider, "--type=json", "-p", `[
- {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
- {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+awpEndpoint+`"},
+ {"op":"test","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=https://sts.amazonaws.com"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=`+awpEndpoint+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--sts-ca-file=`+awpCAPath+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"sim-ca","mountPath":"/var/run/sim-ca","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"sim-ca","configMap":{"name":"awp-sim-ca"}}}]`)
