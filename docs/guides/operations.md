@@ -136,7 +136,7 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 
 - **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
 - **Changing `boxe-install` settings:** Change `settings.sandboxRuntimeClasses` or `settings.credentialProviders` in your values and upgrade. Admission enforces the new RuntimeClasses at once; `boxe-controller`, `boxe-egress`, and `boxe-identity` restart with the new values (active connections do not survive a `boxe-egress` restart). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
-- **Restarts:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart).
+- **Live-reloaded and auto-rolled ConfigMaps:** Edits to `boxe-credprovider-k8s-namespace-policy` and `boxe-egress-upstream-ca` are watched live and take effect without restarting Deployments. Changes to `boxe-egress-envoy` roll `boxe-egress` automatically on `helm upgrade` via `boxe.ai/envoy-config-checksum` (active connections do not survive a `boxe-egress` restart).
 
 ## Known limitations
 

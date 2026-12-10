@@ -24,13 +24,13 @@
 #
 # The namespace policy, as Agent Substrate's: the ConfigMap
 # boxe-credprovider-k8s-namespace-policy (key namespace-policy.yaml) in
-# boxe-system, mounted read-only and read once at start; restart the
-# provider after editing it (docs/guides/credentials.md). None is installed
-# here: without it nothing is granted (default deny, not even a Sandbox's
-# own namespace), and kubectl apply of these manifests never overwrites an
-# admin's policy. A policy that does not parse stops the provider. Only
-# those who may write ConfigMaps in boxe-system (cluster admins) can change
-# it; the provider has no RBAC on it at all.
+# boxe-system, watched live via a read-only Role scoped to that single
+# ConfigMap so edits take effect without restarting the provider
+# (docs/guides/credentials.md). None is installed here: without it nothing is
+# granted (default deny, not even a Sandbox's own namespace), and kubectl
+# apply of these manifests never overwrites an admin's policy. An invalid
+# policy fails closed (denies all grants until fixed). Only those who may
+# write ConfigMaps in boxe-system (cluster admins) can change it.
 #
 # Two layers decide who may fetch. The NetworkPolicy
 # below admits port 9443 only from pods in boxe-system labelled
@@ -58,6 +58,23 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: boxe-credprovider-k8s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-credprovider-k8s}
+subjects: [{kind: ServiceAccount, name: boxe-credprovider-k8s, namespace: boxe-system}]
+---
+# Read-only watch on the single namespace policy ConfigMap so grant edits
+# take effect without restarting the provider.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-credprovider-k8s, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [boxe-credprovider-k8s-namespace-policy]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-credprovider-k8s, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-credprovider-k8s}
 subjects: [{kind: ServiceAccount, name: boxe-credprovider-k8s, namespace: boxe-system}]
 ---
 apiVersion: v1
@@ -108,7 +125,7 @@ spec:
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081
-        - --namespace-policy-file=/etc/boxe-credprovider-k8s/namespace-policy.yaml
+        - --namespace-policy-configmap=boxe-credprovider-k8s-namespace-policy
         ports:
         - {name: grpc, containerPort: 9443}
         - {name: health, containerPort: 8081}
@@ -119,12 +136,7 @@ spec:
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
-        - {name: namespace-policy, mountPath: /etc/boxe-credprovider-k8s, readOnly: true}
       volumes:
-      # Optional: with no ConfigMap the directory is empty and nothing is
-      # granted.
-      - name: namespace-policy
-        configMap: {name: boxe-credprovider-k8s-namespace-policy, optional: true}
       - name: id
         projected:
           sources:

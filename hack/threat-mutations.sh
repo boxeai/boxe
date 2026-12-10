@@ -55,8 +55,8 @@ old_new() {
     OLD=$'\tif err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap() {'
     NEW=$'\tif false && (err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap()) {' ;;
   secret-namespace)
-    OLD=$'\tif !s.policy.Allowed(sbxNS, secretNS) {'
-    NEW=$'\tif false && !s.policy.Allowed(sbxNS, secretNS) {' ;;
+    OLD=$'\tif !pol.Allowed(sbxNS, secretNS) {'
+    NEW=$'\tif false && !pol.Allowed(sbxNS, secretNS) {' ;;
   host-sni)
     OLD=$'\tif tls && norm != strings.TrimSuffix(sni, ".") {'
     NEW=$'\tif false {' ;;

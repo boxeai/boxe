@@ -282,8 +282,9 @@ static_resources:
         # connection to that name on the replica fails (503).
         max_session_keys: 0
         common_tls_context:
-          validation_context:
-            trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}
+          validation_context_sds_secret_config:
+            name: upstream_bundle
+            sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/upstream-bundle.yaml}}
 
   - name: egress_forward_proxy_cleartext
     lb_policy: CLUSTER_PROVIDED

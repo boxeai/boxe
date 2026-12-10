@@ -57,6 +57,20 @@ boxe.ai/settings-checksum: {{ include "boxe.settingsData" . | sha256sum | quote 
 {{- end -}}
 
 {{/*
+boxe.envoyConfigChecksum: a pod-template annotation carrying the hash of all
+rendered files in ConfigMap boxe-egress-envoy so helm upgrade rolls boxe-egress
+automatically when Envoy configuration changes.
+*/}}
+{{- define "boxe.envoyConfigChecksum" -}}
+{{- $files := list "boxe-egress/envoy.yaml" "boxe-egress/component-certificate.yaml" "boxe-egress/component-bundle.yaml" "boxe-egress/upstream-bundle.yaml" -}}
+{{- $parts := list -}}
+{{- range $f := $files -}}
+{{- $parts = append $parts (printf "%s=%s" $f (include "boxe.envoyFile" (list $ $f))) -}}
+{{- end -}}
+boxe.ai/envoy-config-checksum: {{ join "\n---\n" $parts | sha256sum | quote }}
+{{- end -}}
+
+{{/*
 boxe.settingsGuard: the trust domain is fixed at install, and admission
 (boxe-install-settings) refuses an update that changes it, which would
 leave the upgrade half-applied. Refuse it before anything is applied.

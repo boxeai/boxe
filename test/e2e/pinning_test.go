@@ -554,6 +554,7 @@ func TestProviderPinning(t *testing.T) {
 			}
 		}
 		_, _ = dlTry("delete", "clusterrolebinding", pinOtherSA, "--ignore-not-found")
+		_, _ = dlTry("-n", dlInstallNS, "delete", "rolebinding", pinOtherSA, "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "serviceaccount", pinOtherSA, "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "secret", pinOtherSecret, "--ignore-not-found")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
@@ -561,11 +562,13 @@ func TestProviderPinning(t *testing.T) {
 		}
 	})
 
-	// The second service account may read namespace Secrets exactly as the
-	// provider's own: only the identity differs.
+	// The second service account may read namespace Secrets and watch the
+	// namespace policy ConfigMap exactly as the provider's own: only the
+	// identity differs.
 	hcBash(t, fmt.Sprintf(`
 kubectl --context %[1]s -n %[2]s create serviceaccount %[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s create clusterrolebinding %[3]s --clusterrole=%[4]s --serviceaccount=%[2]s:%[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
+kubectl --context %[1]s create clusterrolebinding %[3]s --clusterrole=%[4]s --serviceaccount=%[2]s:%[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s -n %[2]s create rolebinding %[3]s --role=%[4]s --serviceaccount=%[2]s:%[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, dlInstallNS, pinOtherSA, pinOwnSA))
 	pinEnsureOtherIDSecret(t, td)
 
