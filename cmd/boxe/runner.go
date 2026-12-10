@@ -18,9 +18,12 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/boxeai/boxe/internal/runner/firecracker"
 	"github.com/boxeai/boxe/internal/runner/image"
+	"github.com/boxeai/boxe/internal/runner/node"
 	"github.com/boxeai/boxe/internal/runner/systemd"
 )
 
@@ -56,8 +59,36 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 	fs := flag.NewFlagSet("runner", flag.ContinueOnError)
 	dataDir := fs.String("data-dir", defaultRunnerDataDir, "node XFS data directory for Firecracker binaries, jailer chroots, and images")
 	fcVersion := fs.String("firecracker-version", defaultFirecrackerVer, "pinned Firecracker binary version directory under <data-dir>/bin")
+	nodeName := fs.String("node-name", os.Getenv("NODE_NAME"), "Kubernetes node name for the Pod informer (empty runs standalone adopt-only mode)")
+	kubeletPodsDir := fs.String("kubelet-pods-dir", "/var/lib/kubelet/pods", "host kubelet pods directory for emptyDir guest.sock binding")
 	if err := fs.Parse(args); err != nil {
 		return usageError(err.Error() + "\n")
+	}
+
+	if *nodeName != "" {
+		restCfg, err := rest.InClusterConfig()
+		if err != nil {
+			return fmt.Errorf("in-cluster kube config: %w", err)
+		}
+		kube, err := kubernetes.NewForConfig(restCfg)
+		if err != nil {
+			return fmt.Errorf("kubernetes client: %w", err)
+		}
+		rec, err := node.New(ctx, node.Config{
+			NodeName:       *nodeName,
+			DataDir:        *dataDir,
+			FirecrackerVer: *fcVersion,
+			KubeletPodsDir: *kubeletPodsDir,
+			JailerUID:      defaultJailerUID,
+			JailerGID:      defaultJailerGID,
+			Kube:           kube,
+			Log:            log,
+		})
+		if err != nil {
+			return err
+		}
+		log.Info("boxe-runner started", "node", *nodeName, "data_dir", *dataDir, "firecracker_version", *fcVersion, "pid", os.Getpid())
+		return rec.Run(ctx)
 	}
 
 	mgr, err := systemd.NewManager(ctx)

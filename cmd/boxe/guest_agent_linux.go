@@ -53,19 +53,26 @@ func listenVsock(port uint32) (*vsockListener, error) {
 	return &vsockListener{fd: fd}, nil
 }
 
+type vsockAddr string
+
+func (a vsockAddr) Network() string { return "vsock" }
+func (a vsockAddr) String() string  { return string(a) }
+
+type vsockConn struct {
+	*os.File
+}
+
+func (c *vsockConn) LocalAddr() net.Addr  { return vsockAddr("vsock:local") }
+func (c *vsockConn) RemoteAddr() net.Addr { return vsockAddr("vsock:peer") }
+
 func (l *vsockListener) Accept() (net.Conn, error) {
 	nfd, _, err := unix.Accept(l.fd)
 	if err != nil {
 		return nil, err
 	}
 	unix.CloseOnExec(nfd)
-	f := os.NewFile(uintptr(nfd), "vsock-conn")
-	c, err := net.FileConn(f)
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	return c, nil
+	_ = unix.SetNonblock(nfd, true)
+	return &vsockConn{File: os.NewFile(uintptr(nfd), "vsock-conn")}, nil
 }
 
 func (l *vsockListener) Close() error { return unix.Close(l.fd) }
