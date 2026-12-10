@@ -26,7 +26,7 @@ Credential Providers resolve a Credential URI (`boxe-secret://<provider>/<path>`
 
 ## Selecting providers: `credentialProviders`
 
-Key `credentialProviders` in immutable ConfigMap `boxe-system/boxe-install` (flag `--credential-providers` on `boxe-egress`, read at start; parse errors stop startup). Accepts a JSON object or array of `{enabled, name, address, serviceAccount}`:
+Key `credentialProviders` in ConfigMap `boxe-system/boxe-install` (flag `--credential-providers` on `boxe-egress`, read at start; parse errors stop startup). Accepts a JSON object or array of `{enabled, name, address, serviceAccount}`:
 
 - `enabled`: default `true`; `{"enabled":false}` disables all provider calls.
 - `name`: lower-case DNS-1123 subdomain matching the URI host (unique).

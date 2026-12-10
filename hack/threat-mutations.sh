@@ -36,6 +36,7 @@ MUTATIONS=(
   "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
   "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
   "class-own-labels|deploy/charts/boxe/templates/boxe-sandbox-class.yaml|./internal/sandboxreconcile|^TestClassOwnLabelGuard$|admission's guard on a class's own boxe.ai/ labels on a Sandbox pod"
+  "settings-trust-domain|deploy/charts/boxe/templates/boxe-install-settings.yaml|./internal/sandboxreconcile|^TestInstallSettingsGuard$|admission's refusal to change the install's trust domain"
   "egress-runtime-class|internal/egress/authn.go|./internal/egress|^TestAuthenticate|boxe-egress's refusal of a Sandbox pod off the allowed RuntimeClasses"
   "identity-runtime-class|internal/identity/token.go|./internal/identity|^TestMintSandboxToken|boxe-identity's refusal to mint a Sandbox Token for a pod off the allowed RuntimeClasses"
 )
@@ -82,6 +83,9 @@ old_new() {
   class-own-labels)
     OLD=$'      size(variables.newClassLabels) == 0 ||'
     NEW=$'      true ||' ;;
+  settings-trust-domain)
+    OLD=$'      object.data[\'trustDomain\'] == oldObject.data[\'trustDomain\'])'
+    NEW=$'      true)' ;;
   egress-runtime-class)
     OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {'
     NEW=$'\tif false {' ;;

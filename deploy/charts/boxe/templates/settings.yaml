@@ -12,10 +12,14 @@
 # boxe-egress and boxe-identity read the same key and refuse egress or Sandbox
 # Tokens to one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
 #
-# The values come from .Values.settings. Immutable: an upgrade that changes a
-# value is refused (boxe.settingsGuard); to change one, delete the ConfigMap,
-# upgrade, then restart every boxe component (a new trust domain also means
-# new CAs). Helm applies ConfigMaps before the workloads that read them.
+# The values come from .Values.settings. The trust domain is fixed at install:
+# an upgrade that changes it is refused before anything is applied
+# (boxe.settingsGuard), and so is any other update that does
+# (boxe-install-settings.yaml). The other keys change with an upgrade: the
+# components that read them carry the settings' checksum on their pods
+# (boxe.settingsChecksum), so they restart with the new values, and
+# boxe-sandbox-pod reads the ConfigMap live. Helm applies ConfigMaps before
+# the workloads that read them.
 {{- include "boxe.checks" . }}
 {{- include "boxe.settingsGuard" . }}
 apiVersion: v1
@@ -24,7 +28,6 @@ metadata:
   name: boxe-install
   namespace: boxe-system
   labels: {app.kubernetes.io/part-of: boxe}
-immutable: true
 data:
   {{- include "boxe.settingsData" . | nindent 2 }}
 ---

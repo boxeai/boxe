@@ -6,15 +6,15 @@ description: The boxe-install ConfigMap, operator-tunable component flags, and a
 
 # Install settings
 
-Install configuration lives in immutable ConfigMap `boxe-system/boxe-install` (rendered from Helm `settings.*`) and component flags in [`deploy/charts/boxe/values.yaml`](../../deploy/charts/boxe/values.yaml) / `templates/`. Kubernetes provider grants live separately in its [namespace policy](./credential-providers.md#the-namespace-policy).
+Install configuration lives in ConfigMap `boxe-system/boxe-install` (rendered from Helm `settings.*`) and component flags in [`deploy/charts/boxe/values.yaml`](../../deploy/charts/boxe/values.yaml) / `templates/`. Kubernetes provider grants live separately in its [namespace policy](./credential-providers.md#the-namespace-policy).
 
 ## `boxe-install`
 
-Read once at container start (missing keys block startup and fail `boxe-sandbox-pod` admission closed). Authenticated users may `get` it for `boxectl`. Changing a value requires deleting and recreating the ConfigMap plus restarting components ([Operations](../guides/operations.md#upgrades)).
+Read once at container start (missing keys block startup and fail `boxe-sandbox-pod` admission closed). Authenticated users may `get` it for `boxectl`. `trustDomain` is fixed at install: the chart refuses an upgrade that changes it and admission policy `boxe-install-settings` refuses any other update that does. The other keys change with a `helm upgrade`, which restarts the components that read them ([Operations](../guides/operations.md#upgrades)). Change them through the chart: a direct edit of the ConfigMap reaches admission at once but each component only when it next restarts, and until then that component enforces the list it started with.
 
 | Key | Default | Purpose |
 |---|---|---|
-| `trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
+| `trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. Fixed at install. |
 | `sandboxRuntimeClasses` | `kata-qemu` | Comma-separated allowed Kata `RuntimeClass`es (enforced by admission, `boxe-controller`, `boxe-egress`, `boxe-identity`). |
 | `credentialProviders` | `[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]` | JSON object/array of enabled providers ([details](./credential-providers.md#selecting-providers-credentialproviders)). |
 
@@ -41,5 +41,6 @@ Policies select Sandboxes only on `boxe.ai/` labels; all other pod labels are ig
 | `boxe.ai/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
 | `boxe.ai/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
 | `boxe.ai/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |
+| `boxe.ai/settings-checksum` | Annotation on `boxe-controller`, `boxe-egress`, `boxe-identity` pods | Hash of the install settings, so an upgrade that changes them restarts these components. |
 | `boxe.ai/sandbox-node` | Node label (`"true"`) + taint (`NoSchedule`) | Dedicates nodes to Sandbox microVMs. |
 | `boxe.ai/credential-client`, `boxe.ai/trust-bundle`, `boxe.ai/token-key-pool`, `boxe.ai/ca-root`, `boxe.ai/ca-intermediate`, `app.kubernetes.io/part-of` | Internal `boxe-system` metadata | Internal NetworkPolicy targeting and bundle/pool/CA markers. |

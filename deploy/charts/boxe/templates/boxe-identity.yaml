@@ -192,7 +192,9 @@ spec:
   replicas: 1
   selector: {matchLabels: {app.kubernetes.io/name: boxe-identity}}
   template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-identity}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-identity}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-identity
       {{- include "boxe.platformPlacement" . | nindent 6 }}

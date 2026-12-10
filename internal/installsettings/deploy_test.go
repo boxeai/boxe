@@ -74,12 +74,12 @@ func published(t *testing.T) (*corev1.ConfigMap, Settings) {
 	return nil, Settings{}
 }
 
-// TestPublishedSettings: the ConfigMap is valid, immutable, and holds this
+// TestPublishedSettings: the ConfigMap is valid, mutable, and holds this
 // build's defaults (the values every flag defaults to).
 func TestPublishedSettings(t *testing.T) {
 	cm, s := published(t)
-	if cm.Immutable == nil || !*cm.Immutable {
-		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
+	if cm.Immutable != nil && *cm.Immutable {
+		t.Error("the ConfigMap is immutable: an upgrade could not change sandboxRuntimeClasses or credentialProviders")
 	}
 	if s.TrustDomain != "boxe.local" || s.SandboxRuntimeClasses != "kata-qemu" {
 		t.Errorf("settings %+v, want this build's defaults", s)

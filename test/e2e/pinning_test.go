@@ -18,7 +18,7 @@
 //     refusal names the provider's ID as not authorized, and the provider is
 //     never called;
 //   - a second selection, installed as the gate installs (hack/helm-deploy.sh,
-//     which replaces the immutable boxe-install) with the k8s.boxe.ai entry
+//     an upgrade that changes boxe-install) with the k8s.boxe.ai entry
 //     pinned to boxe-e2e-pin-provider, the gateway restarted to read it: the
 //     provider under its own service account is refused the same way;
 //   - the second selection, the provider under boxe-e2e-pin-provider: the
@@ -188,8 +188,7 @@ func pinSelection(t *testing.T, raw, sa string) (selection, pinned string) {
 
 // pinDeploy installs this tree's chart as make gate does
 // (hack/helm-deploy.sh), at the cluster's timings, with extra helm
-// arguments. When the settings it renders differ from boxe-install it
-// replaces the ConfigMap and restarts the kind nodes' kubelets.
+// arguments.
 func pinDeploy(extra ...string) (string, error) {
 	timing := "test"
 	if liveTiming().Production {
@@ -501,7 +500,7 @@ func pinRefused(t *testing.T, actual string) {
 }
 
 // Disruptive, runs alone: binds a ClusterRole to a second service account,
-// runs boxe-credprovider-k8s under it, replaces boxe-install with a second
+// runs boxe-credprovider-k8s under it, upgrades boxe-install to a second
 // selection and restarts boxe-egress, then restores all of it.
 func TestProviderPinning(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {

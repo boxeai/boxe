@@ -237,7 +237,7 @@ func checkInstallSettings(ctx context.Context, c *Clients) (Check, []string) {
 	s, err := installsettings.FromConfigMap(cm)
 	if err != nil {
 		return failed(name, err.Error(),
-			"the ConfigMap is immutable: correct settings.*, delete it and upgrade the release (docs/guides/operations.md, Upgrades)"), nil
+			"correct settings.* and upgrade the release (docs/reference/install-settings.md)"), nil
 	}
 	return passed(name, fmt.Sprintf("trust domain %s, sandboxRuntimeClasses %s", s.TrustDomain, s.SandboxRuntimeClasses)), s.RuntimeClasses()
 }

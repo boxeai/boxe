@@ -108,7 +108,9 @@ spec:
   strategy: {type: Recreate}
   selector: {matchLabels: {app.kubernetes.io/name: boxe-controller}}
   template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-controller}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-controller}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-controller
       {{- include "boxe.platformPlacement" . | nindent 6 }}

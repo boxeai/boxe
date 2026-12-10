@@ -116,7 +116,7 @@ Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make cha
 
 `make gate` is the pre-merge check; `make gate-full GATE_TIMING=production` is the full release check. Hold the cluster lock for both.
 
-1. **Deploy (`make gate-deploy`):** GCs the VM registry, builds/pushes all images, cleans leftover `boxe-e2e-` namespaces, publishes public roots, Helm-upgrades `boxe` (replacing immutable `boxe-install` + restarting kubelets if settings changed), installs the e2e upstream CA, and restarts components.
+1. **Deploy (`make gate-deploy`):** GCs the VM registry, builds/pushes all images, cleans leftover `boxe-e2e-` namespaces, publishes public roots, Helm-upgrades `boxe` (replacing `boxe-install` if its trust domain differs), installs the e2e upstream CA, and restarts components.
 2. **Suite selection (`hack/e2e-select.sh`):**
    - `make gate` runs the smoke suites plus suites mapped to changed paths in `test/e2e/select.conf` (every suite if a changed path is unmapped; nothing and no deploy if only docs changed). `GATE_RUN=<regexp>` overrides selection.
    - `make gate-full` runs every suite: **Disruptive** suites sequentially first, then **Isolated** suites in parallel (`E2E_PARALLEL=4`, bounded by the 10 GiB Kata huge-page pool in `test/e2e/parallel_test.go`).
