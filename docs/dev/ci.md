@@ -17,7 +17,7 @@ description: GitHub Actions workflows, schedules, rules, and local commands.
 | [`release`](../../.github/workflows/release.yaml) | | | | Multi-arch images, chart, `boxectl` binaries, cosign | |
 | [`site`](../../.github/workflows/site.yaml) | Build check (on doc/site changes) | Build & deploy to Pages | | | Yes |
 
-The local kind gate ([the gate](README.md#the-gate)) is the arm64 pre-merge check; `e2e` covers `linux/amd64`.
+Local `arm64` confinement verification runs on [`boxe-fc-local`](README.md#single-node-local-mac--linux-boxe-fc-local-offline-capable) (`hack/fc-local/confinement-test.sh`) and multi-node checks run on [`boxe-fc-dev`](README.md#two-node-proxmox-cluster-boxe-fc-dev); `e2e` covers `linux/amd64` in CI.
 
 ## Key jobs and rules
 
