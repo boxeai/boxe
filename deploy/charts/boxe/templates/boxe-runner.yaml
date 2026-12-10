@@ -134,12 +134,18 @@ spec:
         - runner
         - --data-dir=/var/lib/boxe-runner
         - --egress-addr=boxe-egress.boxe-system.svc.cluster.local:8443
-        - --trust-domain={{ .Values.settings.trustDomain }}
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --cert=/var/run/boxe-certs/tls.crt
         - --key=/var/run/boxe-certs/tls.key
         - --trust-bundle=/var/run/boxe-certs/ca.crt
         - --egress-token=/var/run/secrets/boxe-egress/token
         env:
+        - name: BOXE_TRUST_DOMAIN
+          valueFrom:
+            configMapKeyRef:
+              name: boxe-install
+              key: trustDomain
+              optional: false
         - name: NODE_NAME
           valueFrom:
             fieldRef:

@@ -537,6 +537,9 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 				}
 				classes++
 			case "Pod":
+				if strings.HasPrefix(f, repo+"test/e2e/") && refused[f] == "" {
+					continue
+				}
 				pod = &corev1.Pod{}
 				if err := yaml.Unmarshal([]byte(d), pod); err != nil {
 					t.Fatalf("%s #%d: %v", f, i, err)

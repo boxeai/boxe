@@ -288,12 +288,12 @@ func TestValidateClass(t *testing.T) {
 		want string
 	}{
 		"star not alone":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"*", "x/"} }), "only entry"},
-		"tagged allowed entry":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"x/y:1"} }), "neither a repository"},
-		"max below default":           {mut(func(s *v1alpha1.SandboxClassSpec) { s.Resources.Max.CPU = q("500m") }), "below the default"},
-		"label outside boxe.ai":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.ai/"},
-		"label boxe.ai/class":         {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/class": "x"} }), "boxe sets it"},
-		"label boxe.ai/sandbox":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/sandbox": "x"} }), "boxe sets it"},
-		"trust env":                   {mut(func(s *v1alpha1.SandboxClassSpec) { s.Env = []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE"}} }), "boxe sets it"},
+		"tagged allowed entry":  {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"x/y:1"} }), "neither a repository"},
+		"max below default":     {mut(func(s *v1alpha1.SandboxClassSpec) { s.Resources.Max.CPU = q("500m") }), "below the default"},
+		"label outside boxe.ai": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.ai/"},
+		"label boxe.ai/class":   {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/class": "x"} }), "boxe sets it"},
+		"label boxe.ai/sandbox": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/sandbox": "x"} }), "boxe sets it"},
+		"trust env":             {mut(func(s *v1alpha1.SandboxClassSpec) { s.Env = []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE"}} }), "boxe sets it"},
 		"caps not at Root": {mut(func(s *v1alpha1.SandboxClassSpec) {
 			s.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityPrivileged, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN"}}
 		}), "only at level Root"},

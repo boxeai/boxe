@@ -48,7 +48,9 @@ func TestAuthenticateRefusals(t *testing.T) {
 		{"caches not synced / stale", func(_ *testing.T, w *world, _ *ConnectRequest) { w.cluster.err = errors.New("stale") }, 503, ReasonIdentityStateUnknown, false},
 		{"pod gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.pods, "research/build-7") }, 403, ReasonPodNotFound, false},
 		{"runner pod gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.pods, "boxe-system/boxe-runner-w1") }, 403, ReasonPodNotFound, false},
-		{"runner pod UID mismatch", func(_ *testing.T, w *world, _ *ConnectRequest) { w.cluster.pods["boxe-system/boxe-runner-w1"].UID = "other-runner" }, 403, ReasonPodUIDMismatch, false},
+		{"runner pod UID mismatch", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			w.cluster.pods["boxe-system/boxe-runner-w1"].UID = "other-runner"
+		}, 403, ReasonPodUIDMismatch, false},
 		{"non-runner service account", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			tok := w.reviewer.tokens[validToken]
 			tok.ServiceAccount = "default"
