@@ -280,16 +280,16 @@
 
             <div class="bx-term__pane" id="bx-tab-test" role="tabpanel" hidden>
 <pre><code><span class="bx-prompt">$</span> boxectl test examples/egress-policies/coding-agent.tests.yaml
-  the model API, with the key injected
+  model API, with the key injected
   <span class="bx-ok">ok</span>    allow  POST https://api.anthropic.com/v1/messages
   <span class="bx-ok">ok</span>    deny   GET https://api.anthropic.com/v1/models
   <span class="bx-ok">ok</span>    deny   POST https://api.anthropic.com/v1/messages/../models
-  read-only GitHub, one organisation
+  read-only GitHub API, one organisation
   <span class="bx-ok">ok</span>    allow  GET https://api.github.com/repos/acme/widget
   <span class="bx-ok">ok</span>    deny   POST https://api.github.com/repos/acme/widget/issues
   <span class="bx-dim">…</span>
 
-<span class="bx-dim">26 passed, 0 failed</span></code></pre>
+<span class="bx-dim">30 passed, 0 failed</span></code></pre>
             </div>
 
             <div class="bx-term__pane" id="bx-tab-policy" role="tabpanel" hidden>

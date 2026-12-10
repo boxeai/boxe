@@ -1,13 +1,6 @@
-# SandboxClass python-locked: security level Root with one added
-# capability, and locked-down images.
-#
-#   - image.allowed lists one registry prefix: a Sandbox runs the default
-#     image or one under ghcr.io/acme/, nothing else (ImageNotAllowed).
-#     Leave allowed out to run the default image only.
-#   - resources.max is left out: a Sandbox may ask for the default size or
-#     less, never more.
-#   - Root runs as UID 0 inside the Guest with the runtime's default
-#     capabilities, plus SYS_PTRACE for debuggers.
+# SandboxClass python-locked: security level Root (UID 0 + SYS_PTRACE inside
+# the Guest), restricted to the default image or ghcr.io/acme/* and capped at
+# default resources (resources.max omitted).
 #
 #   kubectl apply -f examples/sandbox-classes/root.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1

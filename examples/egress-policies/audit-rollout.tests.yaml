@@ -1,0 +1,44 @@
+# Tests for examples/egress-policies/audit-rollout.yaml:
+#
+#   boxectl test examples/egress-policies/audit-rollout.tests.yaml
+policies:
+- audit-rollout.yaml
+namespace: research
+
+tests:
+- name: in Audit mode, listed routes are allowed and gaps are recorded as would-deny
+  labels: {boxe.dev/profile: rollout}
+  allow:
+  - request: GET https://api.github.com/repos/acme/widget
+    mode: Audit
+    template: /repos/acme/*
+  - GET https://api.github.com/repos/Acme/widget/pulls
+  - HEAD https://api.github.com/repos/acme/widget/issues
+  audit:
+  - request: GET https://api.github.com/repos/acme/widget/releases
+    reason: NoMatchingRoute
+    mode: Audit
+  - request: POST https://api.github.com/repos/acme/widget/issues
+    reason: NoMatchingRoute
+  - request: GET https://api.github.com/repos/acme/widget/../other
+    reason: PathNotCanonical
+  deny:
+  # Audit relaxes requests on listed hosts only; unlisted hosts stay denied.
+  - request: GET https://github.com/acme/widget
+    reason: NoMatchingRule
+  - request: TLS evil.example.com
+    reason: NoMatchingRule
+
+- name: after switching enforcementMode to Enforce
+  labels: {boxe.dev/profile: rollout}
+  asEnforce: true
+  allow:
+  - request: GET https://api.github.com/repos/acme/widget/pulls
+    mode: Enforce
+  deny:
+  - request: GET https://api.github.com/repos/acme/widget/releases
+    reason: NoMatchingRoute
+  - request: POST https://api.github.com/repos/acme/widget/issues
+    reason: NoMatchingRoute
+  - request: GET https://api.github.com/repos/acme/widget/../other
+    reason: PathNotCanonical

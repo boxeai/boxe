@@ -1,13 +1,9 @@
-# boxe from its OCI chart with Argo CD (docs/install.md). Argo CD renders
-# the chart with its crds/ and applies them on every sync, so a new release's
-# CRDs land with it; server-side apply keeps them within the API's size
-# limits. Pin the release in targetRevision; to upgrade, change it.
+# Install and upgrade boxe from its OCI Helm chart using Argo CD (docs/install.md).
+# ServerSideApply keeps CRDs within API size limits and applies crds/ on sync.
+# Because Argo CD renders without cluster access, change immutable settings.*
+# only per docs/guides/operations.md.
 #
-# Argo CD renders without cluster access, so the chart's check that an
-# upgrade keeps the immutable install settings does not run: change
-# settings.* only as docs/guides/operations.md says.
-#
-#   kubectl apply -f examples/gitops/argocd-application.yaml
+#   kubectl apply -f examples/install/argocd-application.yaml
 #   argocd app get boxe
 apiVersion: v1
 kind: Secret
@@ -32,7 +28,7 @@ spec:
   source:
     repoURL: ghcr.io/boxeai/boxe/charts
     chart: boxe
-    targetRevision: 0.0.2              # change: the release, without v
+    targetRevision: 0.1.0              # change: release version, without v
     helm:
       releaseName: boxe
       valuesObject:
@@ -44,7 +40,7 @@ spec:
     namespace: boxe-system             # the only namespace the chart installs into
   syncPolicy:
     automated:
-      selfHeal: true                   # prune stays off: pruning a CRD deletes every object of it
+      selfHeal: true                   # leave prune off: pruning a CRD deletes its objects
     syncOptions:
     - ServerSideApply=true
     - CreateNamespace=true

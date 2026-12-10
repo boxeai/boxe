@@ -121,11 +121,11 @@ tests:
    done | grep '"boxe.decision"' | grep '"would_deny":true'
    ```
 
-2. **Tighten** into explicit host + route rules in Audit mode (e.g. [`npm-audit.yaml`](../../examples/egress-policies/npm-audit.yaml)) and delete the wildcard discovery policy.
+2. **Tighten** into explicit host + route rules in Audit mode (e.g. [`audit-rollout.yaml`](../../examples/egress-policies/audit-rollout.yaml)) and delete the wildcard discovery policy.
 3. **Preview enforcement** with `--as-enforce`, then flip `enforcementMode: Enforce`:
 
    ```shell
-   boxectl test --as-enforce examples/egress-policies/npm-audit.tests.yaml
+   boxectl test --as-enforce examples/egress-policies/audit-rollout.tests.yaml
    ```
 
 Note: `Enforce` and rejected policies always take precedence over `Audit` rules on matching patterns (`BX101`/`BX102`), and an `Audit` rule that conflicts with an `Enforce` rule rejects both.
@@ -141,4 +141,4 @@ kubectl -n research get egresspolicy
 
 ## Recipes
 
-Every policy under [`examples/egress-policies/`](../../examples/egress-policies/) has a passing `.tests.yaml` beside it: `coding-agent.yaml`, `model-api.yaml`, `github-readonly.yaml`, `git-readonly.yaml`, `package-registries.yaml`, `npm-audit.yaml`, `s3-single-bucket.yaml`, and `aws-role.yaml`.
+Every policy under [`examples/egress-policies/`](../../examples/egress-policies/) has a passing `.tests.yaml` beside it: `coding-agent.yaml`, `model-apis.yaml`, `github-readonly.yaml`, `git-readonly.yaml`, `package-registries.yaml`, `aws-sigv4.yaml`, `internal-oidc-api.yaml`, and `audit-rollout.yaml`.

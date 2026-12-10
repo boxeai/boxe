@@ -1,8 +1,6 @@
 # Sandboxes of the example classes in namespace agents (apply
-# use-grant.yaml first). A Sandbox names a class and, inside the class's
-# bounds, may choose image, command, args, env and resources; labels and
-# security come from the class. The spec is immutable: to change it,
-# delete the Sandbox and create another.
+# namespace-rbac.yaml and the classes first). Specs are immutable: delete
+# and recreate to change.
 #
 #   kubectl apply -f examples/sandbox-classes/sandboxes.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1

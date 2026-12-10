@@ -1,0 +1,60 @@
+# Tests for examples/egress-policies/model-apis.yaml:
+#
+#   boxectl test examples/egress-policies/model-apis.tests.yaml
+policies:
+- model-apis.yaml
+namespace: research
+
+tests:
+- name: inference endpoints across Anthropic, OpenAI, and Gemini
+  labels: {boxe.dev/profile: model-agent}
+  allow:
+  - request: POST https://api.anthropic.com/v1/messages
+    policy: model-apis
+    rule: 0
+    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+  - request: POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
+    rule: 0
+    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+  - request: POST https://api.openai.com/v1/responses
+    rule: 1
+    credential: authorization=boxe-secret://k8s.boxe.dev/research/openai/api-key
+  - request: POST https://api.openai.com/v1/chat/completions
+    rule: 1
+  - request: POST https://api.openai.com/v1/embeddings
+    rule: 1
+  - request: POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent
+    rule: 2
+    template: /v1beta/models/*
+    credential: x-goog-api-key=boxe-secret://k8s.boxe.dev/research/gemini/api-key
+  deny:
+  # Model listing, file management, and non-POST methods are refused without keys.
+  - request: GET https://api.anthropic.com/v1/models
+    reason: NoMatchingRoute
+    credential: none
+  - request: GET https://api.openai.com/v1/files
+    reason: NoMatchingRoute
+    credential: none
+  - request: DELETE https://api.openai.com/v1/files/file-123
+    reason: NoMatchingRoute
+  - request: GET https://generativelanguage.googleapis.com/v1beta/models
+    reason: NoMatchingRoute
+  - request: POST https://generativelanguage.googleapis.com/v1beta/files
+    reason: NoMatchingRoute
+  # TRACE, path traversal, cleartext HTTP, wrong port, and unlisted hosts.
+  - request: TRACE https://api.anthropic.com/v1/messages
+    reason: NoMatchingRoute
+  - request: POST https://api.anthropic.com/v1/messages/../models
+    reason: PathNotCanonical
+  - request: POST http://api.openai.com/v1/responses
+    reason: NoMatchingRule
+  - request: POST https://api.anthropic.com:8443/v1/messages
+    reason: NoMatchingRule
+  - request: GET https://example.com/
+    reason: NoMatchingRule
+
+- name: unselected profile gets no egress
+  labels: {boxe.dev/profile: web}
+  deny:
+  - request: POST https://api.anthropic.com/v1/messages
+    reason: NoPolicy

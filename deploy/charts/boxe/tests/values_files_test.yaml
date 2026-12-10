@@ -1,6 +1,6 @@
 suite: the values files
 # The kind values (make deploy, make gate) and the example for other
-# clusters (examples/install-values) render, and move what they say.
+# clusters (examples/install) render, and move what they say.
 templates: [templates/settings.yaml, templates/boxe-controller.yaml, templates/boxe-identity.yaml]
 release: {namespace: boxe-system}
 tests:
@@ -11,13 +11,13 @@ tests:
   - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: boxe-control-plane}}
   - equal: {path: 'spec.template.spec.containers[?(@.name != "envoy")].image', value: 'localhost:5001/boxe/boxe:dev'}
 - it: renders the example for another cluster
-  values: [../../../../examples/install-values/values.yaml]
+  values: [../../../../examples/install/values.yaml]
   documentSelector: {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
   asserts:
   - equal: {path: 'spec.template.spec.containers[?(@.name != "envoy")].image', value: 'registry.example.com/boxe/boxe:v0.0.0'}
   - equal: {path: spec.template.spec.nodeSelector, value: {node-role.example.com/platform: "true"}}
 - it: sets the example's settings
-  values: [../../../../examples/install-values/values.yaml]
+  values: [../../../../examples/install/values.yaml]
   documentSelector: {path: metadata.name, value: boxe-install}
   asserts:
   - equal: {path: data.sandboxRuntimeClasses, value: kata-clh}

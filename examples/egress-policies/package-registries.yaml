@@ -1,16 +1,9 @@
-# Package registries, download only: pip, npm and Go modules may fetch any
-# package by GET and HEAD, with no credential; nothing can be published.
-# Each ecosystem uses more than one host: the index and the file host for
-# PyPI, the module proxy and the checksum database for Go. See
-# docs/guides/egress.md.
+# Download-only package and container image registries (GET/HEAD, no credentials):
+# PyPI, npm, Go modules (set GOPROXY=https://proxy.golang.org in the Guest to
+# prevent fallback to source hosts), Rust crates.io, Docker Hub, and GHCR.
 #
 #   boxectl test examples/egress-policies/package-registries.tests.yaml
-#
-# Anything else these tools do needs its own route: npm audit POSTs to
-# registry.npmjs.org/-/npm/v1/security/advisories/bulk, and go get of a
-# module the proxy does not serve falls back to the module's own host (set
-# GOPROXY=https://proxy.golang.org to stop that). Packages are code you run
-# in the Guest: these rules decide where it comes from, not what it does.
+#   kubectl apply -f examples/egress-policies/package-registries.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
@@ -20,7 +13,7 @@ spec:
   sandboxSelector:
     matchLabels: {boxe.dev/profile: builder}
   rules:
-  # PyPI: the simple index and the files.
+  # PyPI: index and package files.
   - https:
       hosts: [pypi.org, files.pythonhosted.org]
       routes:
@@ -30,8 +23,23 @@ spec:
       hosts: [registry.npmjs.org]
       routes:
       - methods: [GET, HEAD]
-  # Go modules: the proxy and the checksum database.
+  # Go modules: proxy and checksum database.
   - https:
       hosts: [proxy.golang.org, sum.golang.org]
+      routes:
+      - methods: [GET, HEAD]
+  # Rust / Cargo: sparse index and crate downloads.
+  - https:
+      hosts: [index.crates.io, static.crates.io]
+      routes:
+      - methods: [GET, HEAD]
+  # Container images: Docker Hub and GitHub Container Registry.
+  - https:
+      hosts:
+      - registry-1.docker.io
+      - auth.docker.io
+      - production.cloudflare.docker.com
+      - ghcr.io
+      - pkg-containers.githubusercontent.com
       routes:
       - methods: [GET, HEAD]

@@ -1,7 +1,5 @@
-# A minimal agent harness for the model-agent walkthrough. It calls the
-# Messages API as any client does, with the key from the environment; in
-# the Guest that key is a Placeholder, which the Egress Gateway replaces with
-# the real one. Standard library only (the base image has no pip).
+# Minimal agent harness for the model-agent walkthrough (stdlib only).
+# Uses the Placeholder ANTHROPIC_API_KEY from the Guest environment.
 #
 #   python3 harness.py "Say hello in five words."
 import json, os, sys, urllib.request

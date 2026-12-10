@@ -1,15 +1,10 @@
-# The SandboxClass for the model-agent walkthrough, and the grant that lets
-# namespace research use it. A platform admin applies this.
+# Model-agent SandboxClass and namespace use grant (admin-applied).
 #
 #   kubectl apply -f examples/model-agent/class.yaml
 #   boxectl sandbox create agent-1 --class model-agent -n research
 #
-# boxe renders the pod (Kata, no service account token, the CA bundle and
-# its variables, UID 1000 at security level NonRoot) and labels it
-# boxe.dev/class: model-agent, which egress-policy.yaml selects. The class
-# says only what differs: image, size and env. ANTHROPIC_API_KEY is a
-# Placeholder, not a key. Replace localhost:5001/boxe/sandbox-base:dev (the
-# local kind build) with your build of images/sandbox-base.
+# ANTHROPIC_API_KEY is a Placeholder replaced at the Egress Gateway.
+# Replace localhost:5001/boxe/sandbox-base:dev outside the local kind VM.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: model-agent}

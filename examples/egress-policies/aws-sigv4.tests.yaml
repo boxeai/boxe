@@ -1,12 +1,12 @@
-# Tests for aws-role.yaml:
+# Tests for examples/egress-policies/aws-sigv4.yaml:
 #
-#   boxectl test examples/egress-policies/aws-role.tests.yaml
+#   boxectl test examples/egress-policies/aws-sigv4.tests.yaml
 policies:
-- aws-role.yaml
+- aws-sigv4.yaml
 namespace: research
 
 tests:
-- name: one bucket and the regional STS and DynamoDB, re-signed as the role
+- name: one bucket, regional STS/DynamoDB, and static-key custom S3 store
   labels: {boxe.dev/profile: aws-agent}
   allow:
   - request: PUT https://research-data.s3.eu-west-1.amazonaws.com/results/run-1.json
@@ -17,7 +17,10 @@ tests:
     credential: resignAwsSigV4 boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox
   - request: GET https://s3.eu-west-1.amazonaws.com/research-data/results/run-1.json
     rule: 2
+  - request: GET https://s3.eu-west-1.amazonaws.com/research-data/
+    rule: 2
   - request: GET https://store.example.com/bucket/key
+    rule: 3
     credential: resignAwsSigV4 boxe-secret://k8s.boxe.dev/research/store-keys
   deny:
   # Another bucket, virtual-hosted (no rule) or path-style (no route).
@@ -25,6 +28,6 @@ tests:
     reason: NoMatchingRule
   - request: GET https://s3.eu-west-1.amazonaws.com/other-bucket/k
     reason: NoMatchingRoute
-  # The global endpoint is not named: use regional hostnames.
+  # Global endpoint is not named: use regional hostnames.
   - request: GET https://research-data.s3.amazonaws.com/k
     reason: NoMatchingRule

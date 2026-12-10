@@ -57,7 +57,7 @@ Key safety guarantees:
 
 ## Sandbox Tokens for OIDC relying parties
 
-To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused):
+To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused — see [`internal-oidc-api.yaml`](../../examples/egress-policies/internal-oidc-api.yaml)):
 
 ```yaml
 effects:

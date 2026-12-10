@@ -1,4 +1,4 @@
-# Tests for github-readonly.yaml:
+# Tests for examples/egress-policies/github-readonly.yaml:
 #
 #   boxectl test examples/egress-policies/github-readonly.tests.yaml
 policies:
@@ -12,12 +12,15 @@ tests:
   - request: GET https://api.github.com/repos/acme/widget
     template: /repos/acme/*
     credential: authorization=boxe-secret://k8s.boxe.dev/research/github-readonly/token
+  - GET https://api.github.com/repos/acme/widget/branches
+  - GET https://api.github.com/repos/acme/widget/tags
   - GET https://api.github.com/repos/acme/widget/pulls?state=open
   - GET https://api.github.com/repos/acme/widget/pulls/42/files
+  - GET https://api.github.com/repos/acme/widget/pulls/42/comments
   - GET https://api.github.com/repos/Acme/Widget/issues/7
+  - GET https://api.github.com/repos/acme/widget/issues/7/comments
   - HEAD https://api.github.com/repos/acme/widget/contents/README.md
   deny:
-  # No write method, on any path.
   - request: POST https://api.github.com/repos/acme/widget/issues
     reason: NoMatchingRoute
     credential: none
@@ -25,16 +28,13 @@ tests:
     reason: NoMatchingRoute
   - request: DELETE https://api.github.com/repos/acme/widget
     reason: NoMatchingRoute
-  # Another organisation, the user, and paths deeper than listed.
   - request: GET https://api.github.com/repos/other/widget
     reason: NoMatchingRoute
   - request: GET https://api.github.com/user
     reason: NoMatchingRoute
   - request: GET https://api.github.com/repos/acme/widget/contents/src/main.go
     reason: NoMatchingRoute
-  # An encoded slash cannot smuggle another owner in.
   - request: GET https://api.github.com/repos/acme%2F..%2Fother/widget
     reason: PathNotCanonical
-  # Only the API host: github.com itself is not named.
   - request: GET https://github.com/acme/widget
     reason: NoMatchingRule

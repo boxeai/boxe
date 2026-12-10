@@ -1,20 +1,13 @@
 #!/bin/sh
-# Register the boxe Sandbox Token issuer as an IAM OIDC provider. Once per
-# AWS account and issuer. See docs/reference/credential-providers.md
-# ("AWS setup").
+# Register the boxe Sandbox Token issuer as an IAM OIDC provider (once per
+# AWS account and issuer; see docs/reference/credential-providers.md).
 #
-# ISSUER_HOST is the host of boxe-identity --issuer: every Sandbox Token's
-# iss is https://$ISSUER_HOST, and STS fetches
-# https://$ISSUER_HOST/.well-known/openid-configuration and the keys it
-# names. The install serves the issuer in-cluster only
-# (boxe-identity-issuer.boxe-system.svc), which AWS cannot reach: the issuer
-# must be exposed at a URL AWS can reach first. That is not shipped and has
-# not been tested against AWS.
+# Real AWS STS requires https://$ISSUER_HOST/.well-known/openid-configuration
+# and its JWKS URL to be publicly reachable over HTTPS (the default install
+# serves boxe-identity-issuer.boxe-system.svc in-cluster only).
 #
-# The client ID is the audience the AWS Credential Provider asks tokens for:
-# sts.amazonaws.com. The trust policies beside this file
-# (trust-policy.json, trust-policy-one-sandbox.json) check it as
-# <issuer host>:aud.
+# Client ID sts.amazonaws.com matches the <issuer host>:aud condition in
+# trust-policy.json and trust-policy-one-sandbox.json.
 set -eu
 
 ISSUER_HOST="${ISSUER_HOST:-boxe-issuer.example.com}"   # placeholder

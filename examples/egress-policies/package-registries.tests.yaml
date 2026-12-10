@@ -1,4 +1,4 @@
-# Tests for package-registries.yaml:
+# Tests for examples/egress-policies/package-registries.yaml:
 #
 #   boxectl test examples/egress-policies/package-registries.tests.yaml
 policies:
@@ -6,7 +6,7 @@ policies:
 namespace: research
 
 tests:
-- name: downloads from each registry
+- name: downloads from language and container registries
   labels: {boxe.dev/profile: builder}
   allow:
   - request: GET https://pypi.org/simple/requests/
@@ -19,16 +19,28 @@ tests:
   - request: GET https://proxy.golang.org/golang.org/x/net/@v/list
     rule: 2
   - GET https://sum.golang.org/lookup/golang.org/x/net@v0.30.0
+  - request: GET https://index.crates.io/se/rd/serde
+    rule: 3
+  - GET https://static.crates.io/crates/serde/1.0.219/download
+  - request: GET https://registry-1.docker.io/v2/library/alpine/manifests/latest
+    rule: 4
+  - GET https://auth.docker.io/token?service=registry.docker.io
+  - GET https://ghcr.io/v2/acme/base/manifests/1.0
+  - HEAD https://pkg-containers.githubusercontent.com/ghcr1/blobs/sha256:abc
   deny:
-  # Publishing is a write.
+  # Publishing and pushing are writes.
   - request: POST https://upload.pypi.org/legacy/
     reason: NoMatchingRule
   - request: PUT https://registry.npmjs.org/my-package
     reason: NoMatchingRoute
+  - request: PUT https://ghcr.io/v2/acme/app/manifests/latest
+    reason: NoMatchingRoute
+  - request: DELETE https://registry-1.docker.io/v2/acme/app/manifests/latest
+    reason: NoMatchingRoute
   # npm audit needs its own route.
   - request: POST https://registry.npmjs.org/-/npm/v1/security/advisories/bulk
     reason: NoMatchingRoute
-  # Other mirrors and hosts are not named.
+  # Unlisted mirrors and VCS fallback hosts are denied.
   - request: GET https://registry.yarnpkg.com/react
     reason: NoMatchingRule
   - request: GET https://golang.org/x/net?go-get=1

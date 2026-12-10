@@ -107,11 +107,11 @@ helm upgrade --install boxe deploy/charts/boxe \
 
 The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, the one-time token-key init Job, and all boxe workloads.
 
-**Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace`; for Argo CD, enable `ServerSideApply=true`; with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
+**Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` (see [`examples/install/flux-helmrelease.yaml`](../examples/install/flux-helmrelease.yaml)); for Argo CD, enable `ServerSideApply=true` (see [`examples/install/argocd-application.yaml`](../examples/install/argocd-application.yaml)); with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 
 ### Images and placement
 
-Released charts default to `ghcr.io/boxeai/boxe/boxe:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/boxe:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry or `platform.*` placement, and preview with:
+Released charts default to `ghcr.io/boxeai/boxe/boxe:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/boxe:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install/values.yaml`](../examples/install/values.yaml) to configure your registry or `platform.*` placement, and preview with:
 
 ```shell
 helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less

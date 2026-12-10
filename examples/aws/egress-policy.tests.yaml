@@ -1,8 +1,8 @@
-# Tests for s3-single-bucket.yaml:
+# Tests for examples/aws/egress-policy.yaml:
 #
-#   boxectl test examples/egress-policies/s3-single-bucket.tests.yaml
+#   boxectl test examples/aws/egress-policy.tests.yaml
 policies:
-- s3-single-bucket.yaml
+- egress-policy.yaml
 namespace: research
 
 tests:
