@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,15 +46,10 @@ func runCredproviderAWS(ctx context.Context, args []string, log *slog.Logger) er
 		*identityAddr = "boxe-identity." + installsettings.Namespace + ".svc:9443"
 	}
 
-	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
-		id, _ := spiffeid.FromCertificate(leaf)
-		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}))
+	src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trust)
 	if err != nil {
-		return fmt.Errorf("loading component certificate: %w", err)
+		return err
 	}
-	go src.Watch(ctx)
 	identityID, err := spiffeid.Component(*trustDomain, installsettings.Namespace, "boxe-identity")
 	if err != nil {
 		return err

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -64,14 +63,10 @@ func runCertminter(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("loading the MITM CA intermediate: %w", err)
 	}
 	go ca.Every(ctx, mitmCAReload, log)
-	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
-		id, _ := spiffeid.FromCertificate(leaf)
-		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16))
-	}))
+	src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trust)
 	if err != nil {
-		return fmt.Errorf("loading component certificate: %w", err)
+		return err
 	}
-	go src.Watch(ctx)
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))))
 	reg := prometheus.NewRegistry()
 	metrics := certminter.NewMetrics(reg, "boxe_egress_certs")

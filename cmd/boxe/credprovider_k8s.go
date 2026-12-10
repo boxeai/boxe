@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,14 +12,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
-	"github.com/boxeai/boxe/internal/tlsconfig"
 	"github.com/boxeai/boxe/internal/version"
 )
 
@@ -44,13 +39,7 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 		return err
 	}
 
-	var cfg *rest.Config
-	var err error
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	cfg, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}
@@ -58,15 +47,10 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
-		id, _ := spiffeid.FromCertificate(leaf)
-		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}))
+	src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trust)
 	if err != nil {
-		return fmt.Errorf("loading component certificate: %w", err)
+		return err
 	}
-	go src.Watch(ctx)
 	// Read once, as Agent Substrate's provider does: an edit applies after
 	// a restart. A policy that does not parse stops the provider (fail
 	// closed); a missing one grants nothing (default deny).
