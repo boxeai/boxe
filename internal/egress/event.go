@@ -20,6 +20,7 @@ const (
 	ReasonConnectAccepted          Reason = "connect_accepted"
 	ReasonConnectMalformed         Reason = "connect_malformed"
 	ReasonTokenInvalid             Reason = "token_invalid"
+	ReasonNodeMismatch             Reason = "node_mismatch"
 	ReasonSourceIPMismatch         Reason = "source_ip_mismatch"
 	ReasonRuntimeClassNotAllowed   Reason = "runtime_class_not_allowed"
 	ReasonSandboxInSystemNamespace Reason = "sandbox_in_system_namespace"
@@ -98,6 +99,7 @@ type EventSandbox struct {
 	SandboxName string `json:"sandbox_name"`
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
+	InstanceUID string `json:"instance_uid,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.

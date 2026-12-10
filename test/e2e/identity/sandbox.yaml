@@ -7,7 +7,6 @@ metadata:
   namespace: boxe-e2e-compid
   labels: {boxe.ai/class: e2e}
 spec:
-  runtimeClassName: kata-qemu
   automountServiceAccountToken: false
   nodeSelector: {kubernetes.io/hostname: boxe-worker2}
   tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
@@ -15,6 +14,13 @@ spec:
   - name: main
     image: localhost:5001/boxe/e2e-peer:dev
     imagePullPolicy: IfNotPresent
+    securityContext:
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      privileged: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
     resources: {limits: {memory: 256Mi}}
     volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
   volumes:

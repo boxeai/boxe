@@ -1,66 +1,22 @@
-# Sandbox pod admission (docs/dev/architecture.md, section 8).
-# Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
-# no Kubernetes credentials that the kubelet never connects into. The threat
-# table (docs/security.md rows 1, 3 and 11) rests on these fields, and the
-# renderer that writes them is not trusted to be right.
+# Sandbox Anchor Pod admission (docs/dev/architecture.md, section 8).
+# Every pod that is, or claims to be, a Sandbox Anchor Pod must run strictly
+# unprivileged (non-root, read-only rootfs, drop ALL capabilities, no privilege
+# escalation, RuntimeDefault seccomp) with no Kubernetes credentials, no host
+# namespaces/ports/paths, and exec-only probes/hooks.
 #
 # Which pods: any pod with an owner reference into boxe.ai/ (controller or not)
-# or carrying label boxe.ai/class or boxe.ai/sandbox. That covers every pod
-# boxe-controller creates for a Sandbox and any pod created by hand with those
-# markers to pass for one. Other boxe.ai/ labels alone (such as
-# boxe.ai/credential-client on component pods) do not make a pod a Sandbox's,
-# and a pod without a Sandbox owner reference is NotSandbox to boxe (no
-# identity, no egress, internal/sandboxbinding).
+# or carrying label boxe.ai/class or boxe.ai/sandbox.
 #
-# On UPDATE the policy applies only when the update makes a pod claim to be a
-# Sandbox's: the fields it checks cannot change on a pod, so an update of a
-# pod that already claimed changes nothing it checks, and a pod admitted
-# before this policy can still be updated (its finalizers removed). Such a
-# pod gets no egress or Sandbox Tokens if its RuntimeClass is wrong:
-# boxe-egress and boxe-identity check that again (internal/sandboxpod).
-#
-# The rules:
-# - runtimeClassName is set and is one of the install's sandboxRuntimeClasses:
-#   the ConfigMap boxe-system/boxe-install, read as this policy's parameter
-#   (paramRef), the same object boxe-egress and boxe-identity take the key from.
-#   No copy of the set exists to drift. If the ConfigMap or the key is
-#   missing, every Sandbox pod is refused (parameterNotFoundAction: Deny; an
-#   absent key allows nothing).
-# - automountServiceAccountToken: false on the pod, and projected
-#   serviceAccountToken sources are permitted ONLY with audience 'boxe-egress'
-#   and expirationSeconds <= 3600 (for the in-Guest boxe-forwarder sidecar;
-#   rejected by the Kubernetes API server because of its audience).
-# - No projected podCertificate source: it would put a private key in the
-#   Guest (defense in depth; docs/dev/architecture.md section 2).
-# - Every probe (liveness, readiness, startup) and lifecycle hook (postStart,
-#   preStop) of every container and init container is exec (hooks: exec or
-#   sleep). The kubelet cannot open connections into a Sandbox (section 4).
-# - hostNetwork, hostPID and hostIPC are false, and no volume is hostPath.
-#   A host-network pod bypasses the per-pod Cilium fence; a hostPath shares
-#   the node's files into the Guest.
-#
-# Not policed: pods in kube-system and boxe-system, by namespace name (the
-# API server sets kubernetes.io/metadata.name and nobody can change it). The
-# API server resolves the parameter before it evaluates matchConditions, so with
-# boxe-install missing a matchCondition could not spare them; the
-# namespaceSelector is matched first. Without it, a missing boxe-install
-# refuses every pod in the cluster, the cluster's own and boxe's components
-# (which restore it) included. In exchange no Sandbox may run in either:
-# boxe-egress and boxe-identity refuse any Sandbox pod there
-# (internal/sandboxpod.SystemNamespaces), so a pod there that passes for a
-# Sandbox's gets no egress and no Sandbox Tokens. Only cluster admins create
-# objects in these namespaces.
-#
+# Not policed: pods in kube-system and boxe-system, by namespace name.
 # Elsewhere boxe-controller is not exempt: nothing is.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-pod}
 spec:
   failurePolicy: Fail
-  paramKind: {apiVersion: v1, kind: ConfigMap}
   matchConstraints:
     resourceRules:
-    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers]}
     namespaceSelector:
       matchExpressions:
       - {key: kubernetes.io/metadata.name, operator: NotIn, values: [kube-system, boxe-system]}
@@ -72,17 +28,12 @@ spec:
       object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: on-update-newly-claims
     expression: >-
-      request.operation == 'CREATE' || !(
+      request.operation == 'CREATE' ||
+      request.?subResource.orValue('') == 'ephemeralcontainers' || !(
         oldObject.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
         oldObject.metadata.?labels[?'boxe.ai/class'].hasValue() ||
         oldObject.metadata.?labels[?'boxe.ai/sandbox'].hasValue())
   variables:
-  - name: allowedText
-    expression: params.?data[?'sandboxRuntimeClasses'].orValue('')
-  - name: allowed
-    expression: variables.allowedText.split(',')
-  - name: runtimeClass
-    expression: object.spec.?runtimeClassName.orValue('')
   - name: containers
     expression: object.spec.containers + object.spec.?initContainers.orValue([])
   - name: volumes
@@ -104,9 +55,7 @@ spec:
   - name: tokenVolumes
     expression: >-
       variables.volumes.filter(v, has(v.projected) && has(v.projected.sources) &&
-        v.projected.sources.exists(s, has(s.serviceAccountToken) &&
-          !(s.serviceAccountToken.?audience.orValue('') == 'boxe-egress' &&
-            s.serviceAccountToken.?expirationSeconds.orValue(3600) <= 3600))).map(v, v.name)
+        v.projected.sources.exists(s, has(s.serviceAccountToken))).map(v, v.name)
   - name: podCertVolumes
     expression: >-
       variables.volumes.filter(v, has(v.projected) && has(v.projected.sources) &&
@@ -115,22 +64,41 @@ spec:
     expression: >-
       (object.spec.?hostNetwork.orValue(false) ? ['hostNetwork'] : []) +
       (object.spec.?hostPID.orValue(false) ? ['hostPID'] : []) +
-      (object.spec.?hostIPC.orValue(false) ? ['hostIPC'] : [])
+      (object.spec.?hostIPC.orValue(false) ? ['hostIPC'] : []) +
+      (object.spec.?shareProcessNamespace.orValue(false) ? ['shareProcessNamespace'] : [])
+  - name: hostPorts
+    expression: >-
+      variables.containers.filter(c, c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0)).map(c, c.name)
   - name: hostPaths
     expression: variables.volumes.filter(v, has(v.hostPath)).map(v, v.name)
+  - name: privilegedContainers
+    expression: >-
+      variables.containers.filter(c,
+        c.?securityContext.?privileged.orValue(false) ||
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) != false ||
+        c.?securityContext.?runAsNonRoot.orValue(false) != true ||
+        c.?securityContext.?readOnlyRootFilesystem.orValue(false) != true ||
+        !c.?securityContext.?capabilities.?drop.orValue([]).exists(cap, cap == 'ALL') ||
+        size(c.?securityContext.?capabilities.?add.orValue([])) > 0).map(c, c.name)
   validations:
-  - expression: variables.runtimeClass != '' && variables.runtimeClass in variables.allowed
+  - expression: size(object.spec.?ephemeralContainers.orValue([])) == 0
+    message: 'a Sandbox Anchor Pod may not attach ephemeral containers'
+    reason: Forbidden
+  - expression: size(variables.privilegedContainers) == 0
     messageExpression: >-
-      'a Sandbox pod must run under one of the install\'s sandboxRuntimeClasses [' + variables.allowedText +
-      '] (ConfigMap boxe-system/boxe-install), not ' +
-      (variables.runtimeClass == '' ? 'the node\'s default runtime (no runtimeClassName)' : 'RuntimeClass ' + variables.runtimeClass)
+      'a Sandbox Anchor Pod must run strictly unprivileged (runAsNonRoot, readOnlyRootFilesystem, allowPrivilegeEscalation: false, capabilities.drop: [ALL]): ' +
+      variables.privilegedContainers.join(', ')
+    reason: Forbidden
+  - expression: size(variables.hostPorts) == 0
+    messageExpression: >-
+      'a Sandbox Anchor Pod may not bind hostPort: ' + variables.hostPorts.join(', ')
     reason: Forbidden
   - expression: object.spec.?automountServiceAccountToken.orValue(true) == false
-    message: 'a Sandbox pod must set automountServiceAccountToken: false (no Kubernetes credentials in the Guest)'
+    message: 'a Sandbox pod must set automountServiceAccountToken: false (no Kubernetes credentials in the Anchor Pod)'
     reason: Forbidden
   - expression: size(variables.tokenVolumes) == 0
     messageExpression: >-
-      'a Sandbox pod may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600 (no Kubernetes API credentials in the Guest): ' +
+      'a Sandbox Anchor Pod may not project any serviceAccountToken volume (egress identity is bound to the host channel): ' +
       variables.tokenVolumes.join(', ')
     reason: Forbidden
   - expression: size(variables.podCertVolumes) == 0
@@ -163,7 +131,33 @@ metadata: {name: boxe-sandbox-pod}
 spec:
   policyName: boxe-sandbox-pod
   validationActions: [Deny]
-  paramRef:
-    name: boxe-install
-    namespace: boxe-system
-    parameterNotFoundAction: Deny
+---
+# Guard metadata.annotations['boxe.ai/vm-spec'] on Pods: boxe-runner trusts this
+# annotation as controller-rendered VM spec (image, security_level, resources,
+# from_snapshot, paused). Only boxe-controller may add, change, or remove it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-vm-spec-annotation}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  matchConditions:
+  - name: not-boxe-controller
+    expression: request.userInfo.username != 'system:serviceaccount:boxe-system:boxe-controller'
+  validations:
+  - expression: >-
+      request.operation == 'CREATE'
+        ? !object.metadata.?annotations[?'boxe.ai/vm-spec'].hasValue()
+        : object.metadata.?annotations[?'boxe.ai/vm-spec'].orValue('') == oldObject.metadata.?annotations[?'boxe.ai/vm-spec'].orValue('') &&
+          object.metadata.?annotations[?'boxe.ai/vm-spec'].hasValue() == oldObject.metadata.?annotations[?'boxe.ai/vm-spec'].hasValue()
+    message: 'only boxe-controller may set or modify annotation boxe.ai/vm-spec on a Pod'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-vm-spec-annotation}
+spec:
+  policyName: boxe-vm-spec-annotation
+  validationActions: [Deny]

@@ -59,8 +59,8 @@ func TestBoxeControllerCannotImpersonate(t *testing.T) {
 						t.Errorf("rule %+v names %s", rule, res)
 					}
 				}
-				if slices.Contains(rule.Resources, "pods") && (slices.Contains(rule.Verbs, "update") || slices.Contains(rule.Verbs, "patch")) {
-					t.Errorf("rule %+v may change an existing pod", rule)
+				if slices.Contains(rule.Resources, "pods") && slices.Contains(rule.Verbs, "update") {
+					t.Errorf("rule %+v may replace an existing pod", rule)
 				}
 				if u.GetKind() == "Role" {
 					if !slices.Equal(rule.Resources, []string{"services"}) || !slices.Equal(rule.ResourceNames, []string{"boxe-egress"}) || !slices.Equal(rule.Verbs, []string{"get"}) {

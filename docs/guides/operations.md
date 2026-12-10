@@ -16,7 +16,7 @@ Before any other troubleshooting, run [`boxectl doctor`](../reference/boxectl.md
 boxectl doctor -n research
 ```
 
-It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments, RuntimeClasses, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
+It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments and `boxe-runner` DaemonSet, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
 
 ## Troubleshoot a denied request
 
@@ -32,6 +32,7 @@ It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments,
 
    | Reason | Cause | Check |
    |---|---|---|
+   | `node_mismatch` (403) | `boxe-runner` claimed a Sandbox whose Anchor Pod is scheduled on a different node | Node-authorizer guard; check `boxe-runner` node binding and Anchor Pod `spec.nodeName` |
    | `no_egress_policy` | No `EgressPolicy` selects the Sandbox | Compare `boxectl sandbox get` labels vs. selectors |
    | `not_covered` / `name_not_covered` | Host/port/leg not matched (`NXDOMAIN` for DNS) | Policy `hosts`, `ports`, `http` vs `https` |
    | `ssrf_blocked` (403) | Upstream host is loopback, link-local/IMDS, or unspecified | Policy target host (blocked even under `*`) |
@@ -112,7 +113,7 @@ kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-intermediate -
 kubectl -n boxe-system rollout status deployment/boxe-ca-publish --timeout=2m
 ```
 
-After bundles reload (~1–2 min), delete the component and issuer Secrets (`boxe-egress-id`, `boxe-identity-id`, `boxe-credprovider-k8s-id`, `boxe-credprovider-aws-id`, `boxe-identity-issuer-tls`) so cert-manager reissues them immediately for Component CA, or restart `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
+After bundles reload (~1–2 min), delete the component and issuer Secrets (`boxe-egress-id`, `boxe-runner-id`, `boxe-identity-id`, `boxe-credprovider-k8s-id`, `boxe-credprovider-aws-id`, `boxe-identity-issuer-tls`) so cert-manager reissues them immediately for Component CA, or restart `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
 
 ### Sandbox Token signing keys
 
@@ -134,9 +135,5 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 ```
 
 - **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
-- **Changing `boxe-install` settings:** Change `settings.sandboxRuntimeClasses` or `settings.credentialProviders` in your values and upgrade. Admission enforces the new RuntimeClasses at once; `boxe-controller`, `boxe-egress`, and `boxe-identity` restart with the new values (active connections do not survive a `boxe-egress` restart). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
+- **Changing `boxe-install` settings:** Change `settings.credentialProviders` in your values and upgrade; `boxe-controller`, `boxe-egress`, `boxe-identity`, and `boxe-runner` restart with the new values (active connections do not survive a `boxe-egress` restart; Firecracker VMs survive a `boxe-runner` rollout in their host systemd scopes). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
 - **Live-reloaded and auto-rolled ConfigMaps:** Edits to `boxe-credprovider-k8s-namespace-policy` and `boxe-egress-upstream-ca` are watched live and take effect without restarting Deployments. Changes to `boxe-egress-envoy` roll `boxe-egress` automatically on `helm upgrade` via `boxe.ai/envoy-config-checksum` (active connections do not survive a `boxe-egress` restart).
-
-## Known limitations
-
-- **Piped stdin into Kata exec loses output** after EOF on non-TTY stdin (`kubectl exec -i` / `boxectl sandbox exec -i`). Pass scripts as arguments or use interactive `shell`.

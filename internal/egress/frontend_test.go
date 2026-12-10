@@ -263,11 +263,11 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 	dnsResp, err := cc.RoundTrip(&http.Request{
 		Method: http.MethodPost,
 		URL:    &url.URL{Scheme: "https", Host: feLn.Addr().String(), Path: "/dns-query"},
-		Header: http.Header{
+		Header: runnerHeaders(http.Header{
 			"Content-Type":         {"application/dns-message"},
 			"Authorization":        {"Bearer " + validToken},
 			"X-Boxe-DNS-Transport": {"udp"},
-		},
+		}),
 		Body:          io.NopCloser(bytes.NewReader(qRaw)),
 		ContentLength: int64(len(qRaw)),
 	})
@@ -288,7 +288,7 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 		Method: http.MethodConnect,
 		URL:    &url.URL{Host: "203.0.113.10:443"},
 		Host:   "203.0.113.10:443",
-		Header: http.Header{"Proxy-Authorization": {"Bearer " + validToken}},
+		Header: runnerHeaders(http.Header{"Proxy-Authorization": {"Bearer " + validToken}}),
 		Body:   pr,
 	})
 	if err != nil {
@@ -401,11 +401,11 @@ func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
 		resp, err := cc.RoundTrip(&http.Request{
 			Method: http.MethodPost,
 			URL:    &url.URL{Scheme: "https", Host: feLn.Addr().String(), Path: "/dns-query"},
-			Header: http.Header{
+			Header: runnerHeaders(http.Header{
 				"Content-Type":         {"application/dns-message"},
 				"Authorization":        {"Bearer " + validToken},
 				"X-Boxe-DNS-Transport": {"udp"},
-			},
+			}),
 			Body:          io.NopCloser(bytes.NewReader(qRaw)),
 			ContentLength: int64(len(qRaw)),
 		})
@@ -560,7 +560,7 @@ func TestFrontendConnectClosesWithoutClientHalfClose(t *testing.T) {
 				Method: http.MethodConnect,
 				URL:    &url.URL{Host: "203.0.113.10:47000"},
 				Host:   "203.0.113.10:47000",
-				Header: http.Header{"Proxy-Authorization": {"Bearer " + validToken}},
+				Header: runnerHeaders(http.Header{"Proxy-Authorization": {"Bearer " + validToken}}),
 				Body:   pr,
 			})
 			if err != nil {

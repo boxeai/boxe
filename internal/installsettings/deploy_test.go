@@ -160,6 +160,8 @@ var required = map[string][]string{
 	"boxe/boxe:dev identity":         {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe:dev identity init":    nil,
 	"boxe/boxe:dev ca-publish":       nil,
+	"boxe/boxe:dev runner":           {"trust-domain"},
+	"boxe/boxe:dev anchor":           nil,
 }
 
 // TestInstallSettingsSourced: every boxe component that takes the
@@ -274,7 +276,7 @@ func TestRequiredCoversBinaries(t *testing.T) {
 		// Skip tests, the dispatcher, helpers that are not subcommands, and
 		// forwarder (rendered into Sandbox pods by boxe-controller and
 		// checked in internal/sandboxrender).
-		if strings.HasSuffix(base, "_test.go") || base == "main.go" || base == "setup.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
+		if strings.HasSuffix(base, "_test.go") || base == "main.go" || base == "setup.go" || strings.HasPrefix(base, "forwarder") || strings.HasPrefix(base, "guest_agent") || base == "identity_keys.go" {
 			continue
 		}
 		b, err := os.ReadFile(f)

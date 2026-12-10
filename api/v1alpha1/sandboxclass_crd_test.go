@@ -53,7 +53,6 @@ func TestSandboxClassCRDNames(t *testing.T) {
 // docs/reference/sandboxclass.md, "spec"). A field added to the class fails
 // TestSandboxClassSchemaNoWidening until it is listed here.
 var sandboxClassFields = map[string]noWidenField{
-	"spec.runtimeClassName":                          {required: true},
 	"spec.image":                                     {required: true},
 	"spec.image.default":                             {required: true},
 	"spec.image.allowed":                             {absent: "only the default image runs; any image needs the explicit [\"*\"]"},
@@ -150,7 +149,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	const base = "runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev'}, resources: {default: {cpu: '1', memory: 1Gi}}"
+	const base = "image: {default: 'boxe/sandbox-base:dev'}, resources: {default: {cpu: '1', memory: 1Gi}}"
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
 		if err := yaml.Unmarshal([]byte("apiVersion: boxe.ai/v1alpha1\nkind: SandboxClass\nmetadata: {name: \""+name+"\"}\nspec: "+spec), &u.Object); err != nil {
@@ -162,22 +161,21 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		name, obj, spec, reject string
 	}{
 		{name: "minimal", obj: "minimal", spec: "{" + base + "}"},
-		{name: "agent example", obj: "agent", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '1', memory: 1Gi}, max: {cpu: '4', memory: 8Gi}}, env: [{name: BOXE_DOCKER, value: 'off'}]}"},
-		{name: "docker example", obj: "docker", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '2', memory: 2Gi}, max: {cpu: '8', memory: 16Gi}}, security: {level: Privileged}, disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}, readyCommand: [boxe-guest-ready]}"},
+		{name: "agent example", obj: "agent", spec: "{image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '1', memory: 1Gi}, max: {cpu: '4', memory: 8Gi}}, env: [{name: BOXE_DOCKER, value: 'off'}]}"},
+		{name: "docker example", obj: "docker", spec: "{image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '2', memory: 2Gi}, max: {cpu: '8', memory: 16Gi}}, security: {level: Privileged}, disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}, readyCommand: [boxe-guest-ready]}"},
 		{name: "every field", obj: "every", spec: "{" + base + ", labels: {boxe.ai/profile: coding, boxe.ai/tier: ''}, security: {level: Root, addCapabilities: [NET_ADMIN, SYS_PTRACE]}, placement: {nodeSelector: {pool: agents}, tolerations: [{key: dedicated, operator: Equal, value: agents, effect: NoSchedule}]}}"},
-		{name: "allow list", obj: "allow", spec: "{runtimeClassName: kata-qemu, image: {default: 'ghcr.io/acme/agent:1', allowed: ['ghcr.io/acme/', 'docker.io/library/python', 'localhost:5000/x']}, resources: {default: {cpu: 500m, memory: 512Mi}}}"},
+		{name: "allow list", obj: "allow", spec: "{image: {default: 'ghcr.io/acme/agent:1', allowed: ['ghcr.io/acme/', 'docker.io/library/python', 'localhost:5000/x']}, resources: {default: {cpu: 500m, memory: 512Mi}}}"},
 		{name: "64 characters", obj: strings.Repeat("a", 64), spec: "{" + base + "}", reject: "at most 63 characters"},
 		{name: "dotted name", obj: "a.b", spec: "{" + base + "}", reject: "a DNS label"},
-		{name: "no runtime class", obj: "x1", spec: "{image: {default: x}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.runtimeClassName: Required value"},
-		{name: "no image", obj: "x2", spec: "{runtimeClassName: kata-qemu, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image: Required value"},
-		{name: "no resources", obj: "x3", spec: "{runtimeClassName: kata-qemu, image: {default: x}}", reject: "spec.resources: Required value"},
-		{name: "no memory", obj: "x4", spec: "{runtimeClassName: kata-qemu, image: {default: x}, resources: {default: {cpu: '1'}}}", reject: "spec.resources.default.memory: Required value"},
-		{name: "zero cpu", obj: "x5", spec: "{runtimeClassName: kata-qemu, image: {default: x}, resources: {default: {cpu: '0', memory: 1Gi}}}", reject: "cpu must be above zero"},
-		{name: "max below default", obj: "x6", spec: "{runtimeClassName: kata-qemu, image: {default: x}, resources: {default: {cpu: '2', memory: 1Gi}, max: {cpu: '1'}}}", reject: "resources.max.cpu must be at least"},
-		{name: "memory max below default", obj: "x7", spec: "{runtimeClassName: kata-qemu, image: {default: x}, resources: {default: {cpu: '2', memory: 1Gi}, max: {memory: 512Mi}}}", reject: "resources.max.memory must be at least"},
-		{name: "star not alone", obj: "x8", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['*', 'ghcr.io/']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "must be the only entry"},
-		{name: "allowed with a tag", obj: "x9", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['ghcr.io/acme/agent:1']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
-		{name: "allowed with a digest", obj: "x10", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['ghcr.io/acme/agent@sha256:00']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
+		{name: "no image", obj: "x2", spec: "{resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image: Required value"},
+		{name: "no resources", obj: "x3", spec: "{image: {default: x}}", reject: "spec.resources: Required value"},
+		{name: "no memory", obj: "x4", spec: "{image: {default: x}, resources: {default: {cpu: '1'}}}", reject: "spec.resources.default.memory: Required value"},
+		{name: "zero cpu", obj: "x5", spec: "{image: {default: x}, resources: {default: {cpu: '0', memory: 1Gi}}}", reject: "cpu must be above zero"},
+		{name: "max below default", obj: "x6", spec: "{image: {default: x}, resources: {default: {cpu: '2', memory: 1Gi}, max: {cpu: '1'}}}", reject: "resources.max.cpu must be at least"},
+		{name: "memory max below default", obj: "x7", spec: "{image: {default: x}, resources: {default: {cpu: '2', memory: 1Gi}, max: {memory: 512Mi}}}", reject: "resources.max.memory must be at least"},
+		{name: "star not alone", obj: "x8", spec: "{image: {default: x, allowed: ['*', 'ghcr.io/']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "must be the only entry"},
+		{name: "allowed with a tag", obj: "x9", spec: "{image: {default: x, allowed: ['ghcr.io/acme/agent:1']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
+		{name: "allowed with a digest", obj: "x10", spec: "{image: {default: x, allowed: ['ghcr.io/acme/agent@sha256:00']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
 		{name: "label outside boxe.ai", obj: "x11", spec: "{" + base + ", labels: {app: x}}", reject: "must start with boxe.ai/"},
 		{name: "label boxe.ai/class", obj: "x12", spec: "{" + base + ", labels: {boxe.ai/class: other}}", reject: "may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced"},
 		{name: "label boxe.ai/sandbox", obj: "x13", spec: "{" + base + ", labels: {boxe.ai/sandbox: someone}}", reject: "may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced"},

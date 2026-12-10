@@ -7,7 +7,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: agent-uid}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: python:3.13-alpine
   resources:

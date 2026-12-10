@@ -31,7 +31,6 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=boxclass,categories=boxe
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a SandboxClass name is a label value: a DNS label (lower-case letters, digits and '-') of at most 63 characters"
-// +kubebuilder:printcolumn:name="Runtime",type=string,JSONPath=`.spec.runtimeClassName`
 // +kubebuilder:printcolumn:name="Level",type=string,JSONPath=`.spec.security.level`
 // +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image.default`
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.conditions[?(@.type=="Accepted")].status`
@@ -48,14 +47,6 @@ type SandboxClass struct {
 
 // SandboxClassSpec is the class's typed fields.
 type SandboxClassSpec struct {
-	// RuntimeClassName is the RuntimeClass every Sandbox of the class runs
-	// under. It must be one of the install's sandboxRuntimeClasses
-	// (boxe-system/boxe-install), else the class is not Accepted.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	RuntimeClassName string `json:"runtimeClassName"`
 	// +required
 	Image ClassImage `json:"image"`
 	// +required

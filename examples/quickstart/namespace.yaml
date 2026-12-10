@@ -12,7 +12,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: quickstart}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: curlimages/curl:8.17.0
     allowed: ["*"]

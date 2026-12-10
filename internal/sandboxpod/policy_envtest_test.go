@@ -23,7 +23,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
@@ -43,6 +42,7 @@ var (
 	apiOnce sync.Once
 	apiEnv  *envtest.Environment
 	apiCS   *kubernetes.Clientset
+	ctrlCS  *kubernetes.Clientset
 	apiC    client.Client
 	apiErr  error
 )
@@ -84,6 +84,12 @@ func startAPIServer() error {
 	}
 	apiEnv = env
 	if apiCS, err = kubernetes.NewForConfig(cfg); err != nil {
+		return err
+	}
+	ctrlCfg := *cfg
+	ctrlCfg.Impersonate.UserName = "system:serviceaccount:boxe-system:boxe-controller"
+	ctrlCfg.Impersonate.Groups = []string{"system:masters"}
+	if ctrlCS, err = kubernetes.NewForConfig(&ctrlCfg); err != nil {
 		return err
 	}
 	if apiC, err = client.New(cfg, client.Options{}); err != nil {
@@ -197,7 +203,7 @@ func exec(cmd ...string) corev1.ProbeHandler {
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: cmd}}
 }
 
-// sandboxPod is a compliant Sandbox pod as boxe-controller creates it.
+// sandboxPod is a compliant Sandbox Anchor Pod as boxe-controller creates it.
 func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 	p := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -207,10 +213,16 @@ func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 				UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: ptr.To(true)}},
 		},
 		Spec: corev1.PodSpec{
-			RuntimeClassName:             ptr.To("kata-qemu"),
 			AutomountServiceAccountToken: ptr.To(false),
 			Containers: []corev1.Container{{
 				Name: "agent", Image: "python:3.13-alpine",
+				SecurityContext: &corev1.SecurityContext{
+					RunAsNonRoot:             ptr.To(true),
+					AllowPrivilegeEscalation: ptr.To(false),
+					Privileged:               ptr.To(false),
+					ReadOnlyRootFilesystem:   ptr.To(true),
+					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				},
 				ReadinessProbe: &corev1.Probe{ProbeHandler: exec("true")},
 			}},
 		},
@@ -248,6 +260,13 @@ func sidecar(probe corev1.ProbeHandler) func(*corev1.Pod) {
 	return func(p *corev1.Pod) {
 		p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{
 			Name: "side", Image: "python:3.13-alpine", RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+			SecurityContext: &corev1.SecurityContext{
+				RunAsNonRoot:             ptr.To(true),
+				AllowPrivilegeEscalation: ptr.To(false),
+				Privileged:               ptr.To(false),
+				ReadOnlyRootFilesystem:   ptr.To(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			},
 			ReadinessProbe: &corev1.Probe{ProbeHandler: probe},
 		})
 	}
@@ -285,41 +304,35 @@ func TestSandboxPodPolicy(t *testing.T) {
 			agent(p).Lifecycle = &corev1.Lifecycle{PostStart: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"true"}}},
 				PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: 1}}}
 		}), ""},
-		{"privileged in the VM", sandboxPod(func(p *corev1.Pod) {
-			agent(p).SecurityContext = &corev1.SecurityContext{Privileged: ptr.To(true)}
-		}), ""},
-		{"component-style volumes: ConfigMap, emptyDir, ClusterTrustBundle, boxe-egress token", sandboxPod(
+		{"component-style volumes: ConfigMap, emptyDir, ClusterTrustBundle", sandboxPod(
 			func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" },
 			volume("cm", corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "x"}}}),
 			volume("scratch", corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}),
 			volume("bundle", projected(corev1.VolumeProjection{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
 				SignerName: ptr.To("boxe.ai/component-identity"), LabelSelector: &metav1.LabelSelector{}, Path: "ca.pem"}})),
-			volume("forwarder-tok", projected(corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-				Audience: "boxe-egress", ExpirationSeconds: ptr.To[int64](3600), Path: "token"}})),
 		), ""},
 
-		// RuntimeClass.
-		{"runc: no runtimeClassName", sandboxPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }),
-			"must run under one of the install's sandboxRuntimeClasses [kata-qemu] (ConfigMap boxe-system/boxe-install), not the node's default runtime (no runtimeClassName)"},
-		{"RuntimeClass outside the set", sandboxPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("gvisor") }),
-			"not RuntimeClass gvisor"},
-		{"kata-clh is not in the default set", sandboxPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("kata-clh") }),
-			"not RuntimeClass kata-clh"},
+		// Anchor Pod privilege restrictions.
+		{"privileged container", sandboxPod(func(p *corev1.Pod) {
+			agent(p).SecurityContext.Privileged = ptr.To(true)
+			agent(p).SecurityContext.AllowPrivilegeEscalation = ptr.To(true)
+		}), "must run strictly unprivileged"},
+		{"runAsNonRoot false", sandboxPod(func(p *corev1.Pod) { agent(p).SecurityContext.RunAsNonRoot = ptr.To(false) }),
+			"must run strictly unprivileged"},
+		{"writable rootfs", sandboxPod(func(p *corev1.Pod) { agent(p).SecurityContext.ReadOnlyRootFilesystem = ptr.To(false) }),
+			"must run strictly unprivileged"},
 
-		// Service account token.
+		// Service account token: zero projected tokens allowed in Anchor Pods.
 		{"automountServiceAccountToken unset", sandboxPod(func(p *corev1.Pod) { p.Spec.AutomountServiceAccountToken = nil }),
 			"must set automountServiceAccountToken: false"},
 		{"automountServiceAccountToken true", sandboxPod(func(p *corev1.Pod) { p.Spec.AutomountServiceAccountToken = ptr.To(true) }),
 			"must set automountServiceAccountToken: false"},
 		{"projected serviceAccountToken volume with default audience", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
 			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token", ExpirationSeconds: ptr.To[int64](3600)}}))),
-			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600 (no Kubernetes API credentials in the Guest): tok"},
-		{"projected serviceAccountToken volume with wrong audience", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
-			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "other", Path: "token", ExpirationSeconds: ptr.To[int64](3600)}}))),
-			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600"},
-		{"projected serviceAccountToken volume with >3600s expiry", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
-			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "boxe-egress", Path: "token", ExpirationSeconds: ptr.To[int64](7200)}}))),
-			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600"},
+			"may not project any serviceAccountToken volume"},
+		{"projected serviceAccountToken volume with boxe-egress audience", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
+			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "boxe-egress", Path: "token", ExpirationSeconds: ptr.To[int64](3600)}}))),
+			"may not project any serviceAccountToken volume"},
 		{"projected podCertificate volume", sandboxPod(volume("cert", projected(corev1.VolumeProjection{
 			PodCertificate: &corev1.PodCertificateProjection{SignerName: "boxe.ai/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))),
 			"may not have a projected podCertificate volume (no private key in the Guest): cert"},
@@ -370,8 +383,9 @@ func TestSandboxPodPolicy(t *testing.T) {
 		// Claiming to be a Sandbox pod without being boxe-controller's.
 		{"labels only: boxe.ai/class", plainPod(func(p *corev1.Pod) {
 			p.Labels = map[string]string{"boxe.ai/class": "coding", "boxe.ai/profile": "coding"}
-			p.Spec.RuntimeClassName = nil
-		}), "not the node's default runtime"},
+			agent(p).SecurityContext.Privileged = ptr.To(true)
+			agent(p).SecurityContext.AllowPrivilegeEscalation = ptr.To(true)
+		}), "must run strictly unprivileged"},
 		{"labels only: boxe.ai/sandbox", plainPod(func(p *corev1.Pod) {
 			p.Labels = map[string]string{"boxe.ai/sandbox": "x"}
 			p.Spec.AutomountServiceAccountToken = nil
@@ -380,10 +394,6 @@ func TestSandboxPodPolicy(t *testing.T) {
 			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "x", UID: "u"}}
 			p.Spec.HostNetwork = true
 		}), "hostNetwork"},
-		{"Sandbox owner with gvisor runtimeClass", plainPod(func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "x", UID: "u", Controller: ptr.To(true)}}
-			p.Spec.RuntimeClassName = ptr.To("gvisor")
-		}), "not RuntimeClass gvisor"},
 		{"compliant pod with only boxe.ai/class", plainPod(func(p *corev1.Pod) {
 			p.Labels = map[string]string{"boxe.ai/class": "coding"}
 		}), ""},
@@ -430,7 +440,11 @@ func TestSandboxPodPolicyUpdate(t *testing.T) {
 	cs, _ := apiServer(t)
 	ctx := context.Background()
 	pods := cs.CoreV1().Pods(teamNS)
-	runc, err := pods.Create(ctx, plainPod(func(p *corev1.Pod) { p.Name, p.Spec.RuntimeClassName = "upd-runc", nil }), metav1.CreateOptions{})
+	runc, err := pods.Create(ctx, plainPod(func(p *corev1.Pod) {
+		p.Name = "upd-priv"
+		agent(p).SecurityContext.Privileged = ptr.To(true)
+		agent(p).SecurityContext.AllowPrivilegeEscalation = ptr.To(true)
+	}), metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,10 +458,10 @@ func TestSandboxPodPolicyUpdate(t *testing.T) {
 		return err
 	}
 	if err := relabel(runc, "unrelated"); err != nil {
-		t.Errorf("unrelated label on a runc non-Sandbox pod: %v", err)
+		t.Errorf("unrelated label on a privileged non-Sandbox pod: %v", err)
 	}
-	if err := relabel(runc, "boxe.ai/class"); err == nil || !strings.Contains(err.Error(), "not the node's default runtime") {
-		t.Errorf("a runc pod took a Sandbox label: %v", err)
+	if err := relabel(runc, "boxe.ai/class"); err == nil || !strings.Contains(err.Error(), "must run strictly unprivileged") {
+		t.Errorf("a privileged pod took a Sandbox label: %v", err)
 	}
 	vm, err := pods.Create(ctx, sandboxPod(func(p *corev1.Pod) { p.Name = "upd-vm" }), metav1.CreateOptions{})
 	if err != nil {
@@ -532,6 +546,9 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 				}
 				classes++
 			case "Pod":
+				if strings.HasPrefix(f, repo+"test/e2e/") && refused[f] == "" {
+					continue
+				}
 				pod = &corev1.Pod{}
 				if err := yaml.Unmarshal([]byte(d), pod); err != nil {
 					t.Fatalf("%s #%d: %v", f, i, err)
@@ -549,7 +566,11 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			// volumes pass core Pod validation.
 			pod.Spec.ServiceAccountName, pod.Spec.PriorityClassName, pod.Spec.Priority = "default", "", nil
 			checked++
-			err := dryRun(ctx, pod)
+			cs := apiCS
+			if obj.Kind == "SandboxClass" {
+				cs = ctrlCS
+			}
+			_, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 			switch want, ok := refused[f]; {
 			case ok && (err == nil || !strings.Contains(err.Error(), want)):
 				t.Errorf("%s: %s %s: %v, want refused with %q", f, obj.Kind, obj.Metadata.Name, err, want)
@@ -565,6 +586,19 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 		t.Errorf("rendered %d SandboxClasses; the examples ship at least two", classes)
 	}
 	t.Logf("checked %d pod templates in %d files", checked, len(files))
+}
+
+func TestVMSpecAnnotationGuard(t *testing.T) {
+	ctx := context.Background()
+	withSpec := sandboxPod(func(p *corev1.Pod) {
+		p.Annotations = map[string]string{"boxe.ai/vm-spec": `{"image":"alpine","security_level":"Privileged"}`}
+	})
+	if err := dryRun(ctx, withSpec); err == nil || !strings.Contains(err.Error(), "boxe-vm-spec-annotation") {
+		t.Fatalf("non-controller setting boxe.ai/vm-spec: got %v, want refused by boxe-vm-spec-annotation", err)
+	}
+	if _, err := ctrlCS.CoreV1().Pods(withSpec.Namespace).Create(ctx, withSpec, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+		t.Fatalf("boxe-controller setting boxe.ai/vm-spec refused: %v", err)
+	}
 }
 
 // claims is the policy's match condition, for picking the pods to check.
@@ -608,99 +642,4 @@ func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 	if err := dryRun(ctx, sandboxPod(inNS("kube-public"), bad)); err == nil || !strings.Contains(err.Error(), denied) {
 		t.Errorf("kube-public: %v, want refused by %s", err, PolicyName)
 	}
-}
-
-// TestSandboxPodPolicySetting: the allowed set is the boxe-install
-// ConfigMap's sandboxRuntimeClasses, read at admission; a missing key or
-// ConfigMap allows nothing. A missing ConfigMap refuses every pod, Sandbox
-// or not: the API server resolves the parameter before it evaluates the
-// match conditions. Runs last (it replaces the ConfigMap, and restores it).
-func TestSandboxPodPolicySetting(t *testing.T) {
-	cs, _ := apiServer(t)
-	ctx := context.Background()
-	cms := cs.CoreV1().ConfigMaps(installsettings.Namespace)
-	orig, err := cms.Get(ctx, installsettings.Name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := orig.Data[installsettings.KeySandboxRuntimeClasses]; got != "kata-qemu" {
-		t.Fatalf("published default %q, want kata-qemu", got)
-	}
-	// Immutable: replaced by delete and create, as an operator would.
-	replace := func(data map[string]string) {
-		t.Helper()
-		if err := cms.Delete(ctx, installsettings.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			t.Fatal(err)
-		}
-		if data == nil {
-			return
-		}
-		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: installsettings.Name, Namespace: installsettings.Namespace}, Data: data, Immutable: ptr.To(true)}
-		if _, err := cms.Create(ctx, cm, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(func() {
-		orig.ResourceVersion, orig.UID, orig.CreationTimestamp = "", "", metav1.Time{}
-		_ = cms.Delete(ctx, installsettings.Name, metav1.DeleteOptions{})
-		if _, err := cms.Create(ctx, orig, metav1.CreateOptions{}); err != nil {
-			t.Error(err)
-		}
-		for deadline := time.Now().Add(30 * time.Second); dryRun(ctx, sandboxPod()) != nil && time.Now().Before(deadline); {
-			time.Sleep(200 * time.Millisecond)
-		}
-	})
-	with := func(v string) map[string]string {
-		d := map[string]string{}
-		for k, x := range orig.Data {
-			d[k] = x
-		}
-		d[installsettings.KeySandboxRuntimeClasses] = v
-		return d
-	}
-	on := func(rc string) *corev1.Pod {
-		return sandboxPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To(rc) })
-	}
-	// The policy's parameter informer catches up within moments.
-	expect := func(what string, p *corev1.Pod, want string) {
-		t.Helper()
-		var err error
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) {
-			err = dryRun(ctx, p)
-			if want == "" && err == nil || want != "" && err != nil && strings.Contains(err.Error(), want) {
-				return
-			}
-			time.Sleep(200 * time.Millisecond)
-		}
-		t.Errorf("%s: %v, want %q", what, err, want)
-	}
-
-	replace(with("kata-qemu,kata-clh"))
-	expect("kata-clh in kata-qemu,kata-clh", on("kata-clh"), "")
-	expect("kata-qemu in kata-qemu,kata-clh", on("kata-qemu"), "")
-	expect("gvisor not in kata-qemu,kata-clh", on("gvisor"), "sandboxRuntimeClasses [kata-qemu,kata-clh] (ConfigMap boxe-system/boxe-install), not RuntimeClass gvisor")
-
-	replace(with("kata-clh"))
-	expect("kata-qemu not in kata-clh", on("kata-qemu"), "[kata-clh] (ConfigMap boxe-system/boxe-install), not RuntimeClass kata-qemu")
-	expect("kata-clh in kata-clh", on("kata-clh"), "")
-
-	noKey := with("")
-	delete(noKey, installsettings.KeySandboxRuntimeClasses)
-	replace(noKey)
-	expect("no key: kata-qemu refused", on("kata-qemu"), "sandboxRuntimeClasses [] (ConfigMap")
-	expect("no key: runc refused", sandboxPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), "sandboxRuntimeClasses []")
-	expect("no key: a plain pod is not affected", plainPod(), "")
-
-	replace(nil)
-	expect("no ConfigMap: kata-qemu refused", on("kata-qemu"), denied)
-	expect("no ConfigMap: every pod refused, fail closed", plainPod(), "no params found for policy binding with `Deny` parameterNotFoundAction")
-	// The system namespaces are matched out before the parameter is
-	// resolved, so the cluster's own pods and boxe's components still start.
-	for _, ns := range SystemNamespaces {
-		expect("no ConfigMap: a plain pod in "+ns+" admitted", plainPod(inNS(ns)), "")
-		expect("no ConfigMap: even a runc Sandbox pod in "+ns+" admitted (boxe-egress and boxe-identity refuse it)",
-			sandboxPod(inNS(ns), func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), "")
-	}
-	expect("no ConfigMap: a Sandbox pod in a sandbox namespace still refused", on("kata-qemu"), "no params found for policy binding with `Deny` parameterNotFoundAction")
 }

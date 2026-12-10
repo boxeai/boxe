@@ -27,12 +27,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
-	"strings"
+	"reflect"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -42,7 +42,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
@@ -141,6 +141,27 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 				fmt.Sprintf("a Pod named %s already exists in %s and is not this Sandbox's: boxe never adopts a Pod; delete one of them, or use another name", name, ns),
 			}, class, RequeueFailed)
 		}
+		if rawSpec := pod.Annotations[podspec.AnnotationVMSpec]; rawSpec != "" {
+			if vmSpec, uerr := podspec.Unmarshal(rawSpec); uerr == nil && vmSpec.Paused != sb.Spec.Paused {
+				vmSpec.Paused = sb.Spec.Paused
+				updated, merr := vmSpec.Marshal()
+				if merr != nil {
+					r.count("error")
+					return RequeuePending, fmt.Errorf("marshalling paused vm-spec for %s/%s: %w", ns, name, merr)
+				}
+				patch, _ := json.Marshal(map[string]any{
+					"metadata": map[string]any{
+						"annotations": map[string]string{podspec.AnnotationVMSpec: updated},
+					},
+				})
+				patched, perr := pods.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: FieldManager})
+				if perr != nil {
+					r.count("error")
+					return RequeuePending, fmt.Errorf("patching paused state on Anchor Pod %s/%s: %w", ns, name, perr)
+				}
+				pod = patched
+			}
+		}
 	case apierrors.IsNotFound(err):
 		var f *failure
 		pod, class, f, err = r.createPod(ctx, &sb)
@@ -149,11 +170,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 			r.count("error")
 			return RequeueFailed, err
 		case f != nil:
-			requeue := RequeueFailed
-			if strings.Contains(f.message, "boxe.ai/fenced") {
-				requeue = RequeuePending
-			}
-			return r.fail(ctx, &sb, *f, class, requeue)
+			return r.fail(ctx, &sb, *f, class, RequeueFailed)
 		case pod == nil:
 			return RequeuePending, nil
 		}
@@ -174,6 +191,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
+	case sb.Spec.Paused && sum.Bound && sum.PodPhase == string(corev1.PodRunning) && !sum.PodReady:
+		st.Phase = v1alpha1.SandboxPaused
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPaused, "the Sandbox is paused in place"
 	case sum.Bound && sum.PodPhase != string(corev1.PodRunning):
 		st.Phase = v1alpha1.SandboxPending
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPodNotRunning, "the pod is "+sum.PodPhase+", not Running"
@@ -192,7 +212,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		return RequeuePending, err
 	}
 	r.count(string(st.Phase))
-	if st.Phase == v1alpha1.SandboxReady {
+	if st.Phase == v1alpha1.SandboxReady || st.Phase == v1alpha1.SandboxPaused {
 		return r.Resync, nil
 	}
 	return RequeuePending, nil
@@ -205,13 +225,67 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 		return nil, class, f, err
 	}
 	class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
-	settings, err := r.renderSettings(ctx)
-	if err != nil {
-		return nil, class, nil, err
+	var pinNode, snapUID string
+	renderSB := sb
+	if sb.Spec.FromSnapshot != nil {
+		su, serr := r.Dynamic.Resource(SnapshotGVR).Namespace(sb.Namespace).Get(ctx, *sb.Spec.FromSnapshot, metav1.GetOptions{})
+		if apierrors.IsNotFound(serr) {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotFound, fmt.Sprintf("SandboxSnapshot %s/%s not found", sb.Namespace, *sb.Spec.FromSnapshot)}, nil
+		}
+		if serr != nil {
+			return nil, class, nil, fmt.Errorf("reading SandboxSnapshot %s/%s: %w", sb.Namespace, *sb.Spec.FromSnapshot, serr)
+		}
+		var snap v1alpha1.SandboxSnapshot
+		if derr := runtime.DefaultUnstructuredConverter.FromUnstructured(su.Object, &snap); derr != nil {
+			return nil, class, nil, derr
+		}
+		if snap.DeletionTimestamp != nil {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is being deleted", sb.Namespace, snap.Name)}, nil
+		}
+		if snap.Status.Phase != v1alpha1.SnapshotReady || snap.Status.Node == "" {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is %q, not Ready", sb.Namespace, snap.Name, snap.Status.Phase)}, nil
+		}
+		if snap.Status.Class == nil || snap.Status.Class.Name != c.Name || snap.Status.Class.UID != string(c.UID) || snap.Status.Class.Generation != c.Generation {
+			return nil, class, &failure{v1alpha1.ReasonClassChanged, fmt.Sprintf("SandboxClass %s changed since SandboxSnapshot %s was taken", c.Name, snap.Name)}, nil
+		}
+		pinNode = snap.Status.Node
+		snapUID = string(snap.UID)
+		if snap.Status.Resources != nil {
+			cp := sb.DeepCopy()
+			cpu := snap.Status.Resources.CPU
+			mem := snap.Status.Resources.Memory
+			cp.Spec.Resources = &v1alpha1.ResourcesMax{
+				CPU:    &cpu,
+				Memory: &mem,
+			}
+			renderSB = cp
+		}
 	}
-	pod, ref := sandboxrender.Pod(c, sb, settings)
+	pod, ref := sandboxrender.Pod(c, renderSB, r.Render)
 	if ref != nil {
 		return nil, class, &failure{ref.Reason, ref.Message}, nil //nolint:nilerr // typed render refusal recorded in Sandbox status, not a controller error
+	}
+	if pinNode != "" {
+		if pod.Spec.NodeSelector == nil {
+			pod.Spec.NodeSelector = map[string]string{}
+		}
+		if existing, ok := pod.Spec.NodeSelector["kubernetes.io/hostname"]; ok && existing != pinNode {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("class placement pins node %q, conflicting with snapshot node %q", existing, pinNode)}, nil
+		}
+		pod.Spec.NodeSelector["kubernetes.io/hostname"] = pinNode
+		vmSpec, uerr := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec])
+		if uerr != nil {
+			return nil, class, nil, fmt.Errorf("decoding rendered vm-spec: %w", uerr)
+		}
+		vmSpec.FromSnapshot = snapUID
+		updated, merr := vmSpec.Marshal()
+		if merr != nil {
+			return nil, class, nil, fmt.Errorf("encoding snapshot vm-spec: %w", merr)
+		}
+		pod.Annotations[podspec.AnnotationVMSpec] = updated
+	}
+	if err := r.ensureAnchorDenyAllNetPol(ctx, sb.Namespace); err != nil {
+		return nil, class, nil, fmt.Errorf("reconcile anchor NetworkPolicy in %s: %w", sb.Namespace, err)
 	}
 	created, err := r.Kube.CoreV1().Pods(sb.Namespace).Create(ctx, pod, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
@@ -227,20 +301,56 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 	return nil, class, &failure{v1alpha1.ReasonPodRefused, "the API server refused the Pod: " + msg}, nil //nolint:nilerr // API server refusal recorded in Sandbox status
 }
 
-func (r *Reconciler) renderSettings(ctx context.Context) (sandboxrender.Settings, error) {
-	s := r.Render
-	if s.EgressAddr != "" {
-		return s, nil
+// AnchorDenyAllNetPolName is the per-namespace deny-all NetworkPolicy that
+// boxe-controller reconciles for Anchor Pods before creating any Pod in a
+// Sandbox namespace.
+const AnchorDenyAllNetPolName = "boxe-anchor-deny-all"
+
+func anchorDenyAllNetPol(ns string) *networkingv1.NetworkPolicy {
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      AnchorDenyAllNetPolName,
+			Namespace: ns,
+			Labels: map[string]string{
+				"app.kubernetes.io/part-of":    "boxe",
+				"app.kubernetes.io/managed-by": FieldManager,
+			},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      "boxe.ai/class",
+					Operator: metav1.LabelSelectorOpExists,
+				}},
+			},
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress,
+				networkingv1.PolicyTypeEgress,
+			},
+		},
 	}
-	svc, err := r.Kube.CoreV1().Services(installsettings.Namespace).Get(ctx, "boxe-egress", metav1.GetOptions{})
+}
+
+func (r *Reconciler) ensureAnchorDenyAllNetPol(ctx context.Context, ns string) error {
+	npClient := r.Kube.NetworkingV1().NetworkPolicies(ns)
+	desired := anchorDenyAllNetPol(ns)
+	existing, err := npClient.Get(ctx, AnchorDenyAllNetPolName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		if _, cerr := npClient.Create(ctx, desired, metav1.CreateOptions{FieldManager: FieldManager}); cerr != nil && !apierrors.IsAlreadyExists(cerr) {
+			return cerr
+		}
+		return nil
+	}
 	if err != nil {
-		return s, fmt.Errorf("reading Service %s/boxe-egress: %w", installsettings.Namespace, err)
+		return err
 	}
-	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
-		return s, fmt.Errorf("Service %s/boxe-egress has no ClusterIP", installsettings.Namespace)
+	if reflect.DeepEqual(existing.Spec, desired.Spec) {
+		return nil
 	}
-	s.EgressAddr = net.JoinHostPort(svc.Spec.ClusterIP, "8443")
-	return s, nil
+	updated := existing.DeepCopy()
+	updated.Spec = desired.Spec
+	_, err = npClient.Update(ctx, updated, metav1.UpdateOptions{FieldManager: FieldManager})
+	return err
 }
 
 // readClass reads the SandboxClass live.

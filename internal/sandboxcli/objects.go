@@ -19,9 +19,10 @@ var egressGVR = v1alpha1.GroupVersion.WithResource("egresspolicies")
 // ListKinds maps each resource to its list kind, for the fake dynamic
 // client in tests.
 var ListKinds = map[schema.GroupVersionResource]string{
-	BoxeSandboxGVR: "SandboxList",
-	ClassGVR:       "SandboxClassList",
-	egressGVR:      "EgressPolicyList",
+	BoxeSandboxGVR:  "SandboxList",
+	BoxeSnapshotGVR: "SandboxSnapshotList",
+	ClassGVR:        "SandboxClassList",
+	egressGVR:       "EgressPolicyList",
 }
 
 // listEgress lists the EgressPolicies in ns, decoded as the Egress Gateway

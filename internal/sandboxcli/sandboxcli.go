@@ -43,11 +43,14 @@ const (
 const Usage = `boxectl sandbox creates and inspects Sandboxes on your own kubeconfig.
 
 Usage:
-  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
+  boxectl sandbox create    <name> --class <class> [--from-snapshot <snap>] [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
                             [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
   boxectl sandbox get       <name> [-n <namespace>]
   boxectl sandbox list      [-n <namespace>]
   boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
+  boxectl sandbox snapshot  <name> --from <sandbox> [-n <namespace>] [--no-wait] [--timeout <duration>]
+  boxectl sandbox pause     <name> [-n <namespace>]
+  boxectl sandbox resume    <name> [-n <namespace>]
   boxectl sandbox shell     <name> [-n <namespace>] [-c <container>]
   boxectl sandbox exec      <name> [-n <namespace>] [-c <container>] [-i] [-t] -- <command> [args...]
   boxectl sandbox classes   [-n <namespace>]
@@ -57,7 +60,7 @@ otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
 get, list and classes take -o text|json.
 
 create writes a boxe Sandbox (sandboxes.boxe.ai) of a
-SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
+SandboxClass, which boxe-controller renders into a Firecracker Anchor Pod.
 classes lists the classes you may use in the namespace (RBAC verb use) and
 the policies each would get. get, list, delete, shell and exec take a boxe
 Sandbox's name; get and list print the status boxe-controller writes.
@@ -121,6 +124,12 @@ func Run(args []string, env Env) int {
 		err = runList(rest, env)
 	case "delete":
 		err = runDelete(rest, env)
+	case "snapshot":
+		err = runSnapshot(rest, env)
+	case "pause":
+		err = runPause(rest, env, true)
+	case "resume":
+		err = runPause(rest, env, false)
 	case "shell":
 		err = runShell(rest, env)
 	case "exec":

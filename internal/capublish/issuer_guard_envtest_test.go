@@ -241,8 +241,8 @@ func TestCAIssuerGuard(t *testing.T) {
 				}
 			}
 		}
-		if guarded != 7 || total != 9 {
-			t.Fatalf("found %d total (%d guarded) chart Certificates, want 9 total (7 guarded)", total, guarded)
+		if guarded != 8 || total != 10 {
+			t.Fatalf("found %d total (%d guarded) chart Certificates, want 10 total (8 guarded)", total, guarded)
 		}
 	})
 

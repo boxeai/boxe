@@ -3,12 +3,10 @@ package egress
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 func TestAuthenticateAccepts(t *testing.T) {
@@ -18,7 +16,7 @@ func TestAuthenticateAccepts(t *testing.T) {
 		t.Fatalf("refused: %+v", ref)
 	}
 	if ok.Identity != "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid" || ok.Port != 443 ||
-		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" {
+		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" || ok.Sandbox.InstanceUID != "inst-1" {
 		t.Fatalf("accepted %+v", ok)
 	}
 	if !ok.Policy.Selected() {
@@ -49,7 +47,15 @@ func TestAuthenticateRefusals(t *testing.T) {
 		{"reviewer API error", func(_ *testing.T, w *world, _ *ConnectRequest) { w.reviewer.err = errors.New("apiserver down") }, 503, ReasonIdentityStateUnknown, false},
 		{"caches not synced / stale", func(_ *testing.T, w *world, _ *ConnectRequest) { w.cluster.err = errors.New("stale") }, 503, ReasonIdentityStateUnknown, false},
 		{"pod gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.pods, "research/build-7") }, 403, ReasonPodNotFound, false},
-		{"pod UID mismatch", func(_ *testing.T, w *world, _ *ConnectRequest) { w.cluster.pods["research/build-7"].UID = "pod-uid-2" }, 403, ReasonPodUIDMismatch, false},
+		{"runner pod gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.pods, "boxe-system/boxe-runner-w1") }, 403, ReasonPodNotFound, false},
+		{"runner pod UID mismatch", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			w.cluster.pods["boxe-system/boxe-runner-w1"].UID = "other-runner"
+		}, 403, ReasonPodUIDMismatch, false},
+		{"non-runner service account", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			tok := w.reviewer.tokens[validToken]
+			tok.ServiceAccount = "default"
+			w.reviewer.tokens[validToken] = tok
+		}, 403, ReasonTokenInvalid, false},
 		{"pod deleting", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			ts := metav1.NewTime(now)
 			w.cluster.pods["research/build-7"].DeletionTimestamp = &ts
@@ -57,20 +63,22 @@ func TestAuthenticateRefusals(t *testing.T) {
 		{"pod succeeded", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			w.cluster.pods["research/build-7"].Status.Phase = corev1.PodSucceeded
 		}, 403, ReasonPodNotActive, false},
-		{"source IP mismatch", func(_ *testing.T, _ *world, r *ConnectRequest) {
-			r.SourceIP = netip.MustParseAddr("10.244.1.99")
-		}, 403, ReasonSourceIPMismatch, false},
-		{"runtimeClass not allowed", func(_ *testing.T, w *world, _ *ConnectRequest) {
-			w.cluster.pods["research/build-7"].Spec.RuntimeClassName = ptr.To("runc")
-		}, 403, ReasonRuntimeClassNotAllowed, false},
-		{"runtimeClass unset", func(_ *testing.T, w *world, _ *ConnectRequest) {
-			w.cluster.pods["research/build-7"].Spec.RuntimeClassName = nil
-		}, 403, ReasonRuntimeClassNotAllowed, false},
-		{"system namespace", func(_ *testing.T, w *world, _ *ConnectRequest) {
+		{"cross-node impersonation refused", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			w.cluster.pods["research/build-7"].Spec.NodeName = "worker-2"
+		}, 403, ReasonNodeMismatch, false},
+		{"token node-name mismatch", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			tok := w.reviewer.tokens[validToken]
+			tok.NodeName = "worker-2"
+			w.reviewer.tokens[validToken] = tok
+		}, 403, ReasonNodeMismatch, false},
+		{"incomplete runner claim", func(_ *testing.T, _ *world, r *ConnectRequest) {
+			r.Runner.PodUID = ""
+		}, 403, ReasonTokenInvalid, false},
+		{"system namespace", func(_ *testing.T, w *world, r *ConnectRequest) {
 			p := w.cluster.pods["research/build-7"]
 			p.Namespace = "kube-system"
 			w.cluster.pods["kube-system/build-7"] = p
-			w.reviewer.tokens[validToken] = TokenInfo{Namespace: "kube-system", PodName: "build-7", PodUID: "pod-uid"}
+			r.Runner.Namespace = "kube-system"
 		}, 403, ReasonSandboxInSystemNamespace, false},
 		{"Sandbox gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.sandboxes, "research/build-7") }, 403, ReasonSandboxNotFound, false},
 		{"ambiguous binding", func(_ *testing.T, w *world, _ *ConnectRequest) {

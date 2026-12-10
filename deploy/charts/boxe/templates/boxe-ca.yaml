@@ -259,7 +259,8 @@ spec:
         'boxe-egress-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-egress',
         'boxe-identity-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-identity',
         'boxe-credprovider-k8s-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-credprovider-k8s',
-        'boxe-credprovider-aws-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-credprovider-aws'
+        'boxe-credprovider-aws-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-credprovider-aws',
+        'boxe-runner-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-runner'
       }
   - name: validIntermediateCert
     expression: >-

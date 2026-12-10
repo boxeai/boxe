@@ -18,7 +18,7 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 | [`events`](#events) | yes | Inspect or follow live `boxe.decision` events across all `boxe-egress` replicas. |
 | [`doctor`](#doctor) | yes (read-only) | Check that the boxe install is healthy and a namespace is ready for Sandboxes. |
 | [`version`](#version) | no | Print build version and API version. |
-| [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
+| [`sandbox`](#sandbox) | yes | `create` (including `--from-snapshot`), `get`, `list`, `classes`, `snapshot`, `pause`, `resume`, `exec`, `shell`, `delete`. |
 
 Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findings ≥ `--fail-on`); `1` test/policy/command failure or a failed `doctor` check; `2` usage/flag/malformed-input error; `sandbox exec`/`shell` propagate the command's own non-zero exit code.
 
@@ -168,27 +168,32 @@ Exits `1` when any check is `fail`; `warn` and `unknown` exit `0`. `-o json` emi
 ## `sandbox`
 
 ```shell
-boxectl sandbox create  <name> --class <class> [--image <ref>] [--env K=V]... [--cpu <q>] [--memory <q>]
-                        [--entrypoint <cmd>] [--no-wait] [--timeout 5m] [-- args...]
-boxectl sandbox get     <name>
+boxectl sandbox create    <name> --class <class> [--from-snapshot <snap>] [--image <ref>] [--env K=V]... [--cpu <q>] [--memory <q>]
+                          [--entrypoint <cmd>] [--no-wait] [--timeout 5m] [-- args...]
+boxectl sandbox get       <name>
 boxectl sandbox list
 boxectl sandbox classes
-boxectl sandbox exec    <name> [-c <container>] [-i] [-t] -- <command> [args...]
-boxectl sandbox shell   <name> [-c <container>]
-boxectl sandbox delete  <name> [--no-wait] [--timeout 2m]
+boxectl sandbox snapshot  <name> --from <sandbox> [--no-wait] [--timeout 5m]
+boxectl sandbox pause     <name>
+boxectl sandbox resume    <name>
+boxectl sandbox exec      <name> [-c <container>] [-i] [-t] -- <command> [args...]
+boxectl sandbox shell     <name> [-c <container>]
+boxectl sandbox delete    <name> [--no-wait] [--timeout 2m]
 ```
 
 Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|json` on `create`, `get`, `list`, `classes`). All commands run on your kubeconfig without impersonation, reading the trust domain from `boxe-system/boxe-install`.
 
 ### `sandbox create`
 
-Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.ai` and `use` on the class.
+Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox` (optionally restoring from a `Ready` `SandboxSnapshot` via `--from-snapshot`), waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.ai` and `use` on the class.
 
-### `sandbox get`, `list`, `classes`, `exec`, `shell`, `delete`
+### `sandbox snapshot`, `pause`, `resume`, `get`, `list`, `classes`, `exec`, `shell`, `delete`
 
-- **`get` / `list`:** Show Sandbox phase, class, binding, SPIFFE ID, pod readiness, labels, selecting policies, and warnings.
+- **`snapshot`:** Creates a `SandboxSnapshot` from `--from <sandbox>` in the same namespace and waits until `Ready` (unless `--no-wait`).
+- **`pause` / `resume`:** Toggles `spec.paused` on the Sandbox (`true` closes egress immediately and pauses vCPUs; `false` resumes with a fresh `instance_uid` and clock/entropy fixup).
+- **`get` / `list`:** Show Sandbox phase (`Pending`, `Ready`, `Paused`, `Failed`), class, binding, SPIFFE ID, pod readiness, labels, selecting policies, and warnings.
 - **`classes`:** Lists `SandboxClass`es you hold RBAC `use` on in the namespace, with bounds, labels, and matching policies.
-- **`exec` / `shell`:** Run a command or interactive `bash`/`sh` via `pods/exec`. Avoid piping stdin via `exec -i` into Kata pods (output after EOF is dropped); pass scripts as arguments or use `shell`.
+- **`exec` / `shell`:** Run a command or interactive `bash`/`sh` inside the Firecracker Guest via the Anchor Pod's `guest-exec` bridge over `pods/exec`.
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.
 
-With `kubectl`, use short names `box` and `boxclass`.
+With `kubectl`, use short names `box`, `boxclass`, and `boxsnap`.

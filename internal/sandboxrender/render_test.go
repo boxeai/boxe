@@ -9,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 )
 
 var settings = Settings{
@@ -24,8 +25,7 @@ func q(s string) *v1alpha1.Quantity { v := v1alpha1.Quantity(s); return &v }
 func agentClass() *v1alpha1.SandboxClass {
 	return &v1alpha1.SandboxClass{ObjectMeta: metav1.ObjectMeta{Name: "agent", UID: "class-uid", Generation: 3},
 		Spec: v1alpha1.SandboxClassSpec{
-			RuntimeClassName: "kata-qemu",
-			Image:            v1alpha1.ClassImage{Default: "boxe/sandbox-base:dev", Allowed: []v1alpha1.ImagePattern{"*"}},
+			Image: v1alpha1.ClassImage{Default: "boxe/sandbox-base:dev", Allowed: []v1alpha1.ImagePattern{"*"}},
 			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "1Gi"},
 				Max: &v1alpha1.ResourcesMax{CPU: q("4"), Memory: q("8Gi")}},
 			Env:    []v1alpha1.EnvVar{{Name: "BOXE_DOCKER", Value: "off"}},
@@ -59,15 +59,32 @@ func render(t *testing.T, c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) corev1
 	return p
 }
 
-func envOf(c corev1.Container) map[string]string {
+func vmSpecOf(t *testing.T, p corev1.PodTemplateSpec) podspec.VMSpec {
+	t.Helper()
+	raw := p.Annotations[podspec.AnnotationVMSpec]
+	if raw == "" {
+		t.Fatalf("missing %s annotation", podspec.AnnotationVMSpec)
+	}
+	spec, err := podspec.Unmarshal(raw)
+	if err != nil {
+		t.Fatalf("unmarshal vm-spec: %v", err)
+	}
+	return spec
+}
+
+func envMap(envs []string) map[string]string {
 	m := map[string]string{}
-	for _, e := range c.Env {
-		m[e.Name] = e.Value
+	for _, e := range envs {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			m[k] = v
+		}
 	}
 	return m
 }
 
-// The node-protecting rules hold at every level, whatever the class says.
+// The node-protecting rules hold at every level, whatever the class says:
+// every Anchor Pod is strictly unprivileged, zero-token, and carries only
+// boxe.ai/vm-spec.
 func TestFixedRules(t *testing.T) {
 	root := agentClass()
 	root.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityRoot, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN"}}
@@ -77,14 +94,14 @@ func TestFixedRules(t *testing.T) {
 	for _, c := range []*v1alpha1.SandboxClass{agentClass(), root, dockerClass(), placed} {
 		p := render(t, c, box(v1alpha1.SandboxSpec{}))
 		s := p.Spec
-		if s.RuntimeClassName == nil || *s.RuntimeClassName != "kata-qemu" {
-			t.Errorf("%s: runtime class %v", c.Name, s.RuntimeClassName)
+		if s.RuntimeClassName != nil {
+			t.Errorf("%s: unexpected runtime class %v", c.Name, *s.RuntimeClassName)
 		}
 		if s.AutomountServiceAccountToken == nil || *s.AutomountServiceAccountToken || s.EnableServiceLinks == nil || *s.EnableServiceLinks {
 			t.Errorf("%s: token or service links", c.Name)
 		}
-		if s.HostNetwork || s.HostPID || s.HostIPC || len(p.Annotations) != 0 {
-			t.Errorf("%s: host namespaces or annotations", c.Name)
+		if s.HostNetwork || s.HostPID || s.HostIPC || len(p.Annotations) != 1 || p.Annotations[podspec.AnnotationVMSpec] == "" {
+			t.Errorf("%s: host namespaces or annotations %v", c.Name, p.Annotations)
 		}
 		if s.NodeSelector[LabelSandboxNode] != "true" {
 			t.Errorf("%s: node selector %v", c.Name, s.NodeSelector)
@@ -92,64 +109,38 @@ func TestFixedRules(t *testing.T) {
 		if s.Tolerations[0].Key != LabelSandboxNode || s.Tolerations[0].Operator != corev1.TolerationOpExists {
 			t.Errorf("%s: tolerations %v", c.Name, s.Tolerations)
 		}
-		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 1 || s.InitContainers[0].Name != ContainerForwarder {
+		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 0 {
 			t.Errorf("%s: containers=%v initContainers=%v", c.Name, s.Containers, s.InitContainers)
-		}
-		fwd := s.InitContainers[0]
-		if fwd.RestartPolicy == nil || *fwd.RestartPolicy != corev1.ContainerRestartPolicyAlways ||
-			fwd.Image != settings.ForwarderImage || !slices.Equal(fwd.Args, []string{"forwarder"}) ||
-			envOf(fwd)["BOXE_EGRESS_ADDR"] != settings.EgressAddr ||
-			fwd.SecurityContext == nil || *fwd.SecurityContext.Privileged || *fwd.SecurityContext.RunAsUser != 0 ||
-			!*fwd.SecurityContext.ReadOnlyRootFilesystem ||
-			!slices.Equal(fwd.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) ||
-			!slices.Equal(fwd.SecurityContext.Capabilities.Add, []corev1.Capability{"NET_ADMIN"}) ||
-			fwd.StartupProbe == nil || fwd.StartupProbe.Exec == nil || !slices.Equal(fwd.StartupProbe.Exec.Command, []string{"/app", "forwarder", "ready"}) ||
-			fwd.ReadinessProbe == nil || fwd.ReadinessProbe.Exec == nil || !slices.Equal(fwd.ReadinessProbe.Exec.Command, []string{"/app", "forwarder", "ready"}) {
-			t.Errorf("%s: bad forwarder sidecar %+v", c.Name, fwd)
 		}
 		for _, v := range s.Volumes {
 			if v.HostPath != nil {
 				t.Errorf("%s: hostPath %s", c.Name, v.Name)
 			}
 			if v.Projected != nil {
-				for _, src := range v.Projected.Sources {
-					if src.PodCertificate != nil {
-						t.Errorf("%s: podCertificate volume %s", c.Name, v.Name)
-					}
-					if src.ServiceAccountToken != nil {
-						if v.Name != VolumeForwarder || src.ServiceAccountToken.Audience != ForwarderAudience ||
-							src.ServiceAccountToken.ExpirationSeconds == nil || *src.ServiceAccountToken.ExpirationSeconds > 3600 {
-							t.Errorf("%s: unexpected token volume %s: %+v", c.Name, v.Name, src.ServiceAccountToken)
-						}
-					}
-				}
+				t.Errorf("%s: unexpected projected volume %s", c.Name, v.Name)
 			}
 		}
 		m := s.Containers[0]
 		if !m.Resources.Requests.Cpu().Equal(*m.Resources.Limits.Cpu()) || !m.Resources.Requests.Memory().Equal(*m.Resources.Limits.Memory()) || m.Resources.Limits.Memory().IsZero() {
 			t.Errorf("%s: resources %v", c.Name, m.Resources)
 		}
+		if m.SecurityContext == nil || !*m.SecurityContext.RunAsNonRoot || *m.SecurityContext.Privileged ||
+			*m.SecurityContext.AllowPrivilegeEscalation || !*m.SecurityContext.ReadOnlyRootFilesystem ||
+			*m.SecurityContext.RunAsUser != podspec.AnchorUID {
+			t.Errorf("%s: anchor securityContext %+v", c.Name, m.SecurityContext)
+		}
+		vm := vmSpecOf(t, p)
+		em := envMap(vm.Env)
 		for _, n := range TrustEnv {
-			if envOf(m)[n] != TrustBundle {
+			if em[n] != TrustBundle {
 				t.Errorf("%s: %s not the trust bundle", c.Name, n)
 			}
 		}
-		if m.ReadinessProbe != nil && m.ReadinessProbe.Exec == nil {
-			t.Errorf("%s: a non-exec probe", c.Name)
+		if m.ReadinessProbe == nil || m.ReadinessProbe.Exec == nil {
+			t.Errorf("%s: missing exec readiness probe", c.Name)
 		}
 		if p.Labels[LabelClass] != c.Name || p.Labels["boxe.ai/profile"] != "coding" {
 			t.Errorf("%s: labels %v", c.Name, p.Labels)
-		}
-		// The trust bundle comes straight from two ClusterTrustBundles,
-		// read-only, with no container before main.
-		trust := s.Volumes[0]
-		if trust.Name != VolumeTrust || trust.Projected == nil || len(trust.Projected.Sources) != 2 ||
-			*trust.Projected.Sources[0].ClusterTrustBundle.SignerName != SignerGuestTrust || trust.Projected.Sources[0].ClusterTrustBundle.Path != "ca-bundle.pem" ||
-			*trust.Projected.Sources[1].ClusterTrustBundle.SignerName != SignerEgressMITM || trust.Projected.Sources[1].ClusterTrustBundle.Path != "boxe-mitm.pem" {
-			t.Errorf("%s: trust volume %+v", c.Name, trust)
-		}
-		if mnt := m.VolumeMounts[0]; mnt.Name != VolumeTrust || mnt.MountPath != TrustDir || !mnt.ReadOnly || mnt.SubPath != "" {
-			t.Errorf("%s: trust mount %+v", c.Name, mnt)
 		}
 	}
 	p := render(t, placed, box(v1alpha1.SandboxSpec{}))
@@ -158,71 +149,39 @@ func TestFixedRules(t *testing.T) {
 	}
 }
 
-// One pod shape per level.
+// One VMSpec security shape per level; the Anchor Pod itself stays unprivileged.
 func TestSecurityLevels(t *testing.T) {
 	p := render(t, agentClass(), box(v1alpha1.SandboxSpec{}))
-	sc, psc := p.Spec.Containers[0].SecurityContext, p.Spec.SecurityContext
-	if *sc.RunAsUser != 1000 || *sc.RunAsGroup != 1000 || !*sc.RunAsNonRoot || *sc.AllowPrivilegeEscalation || *sc.Privileged ||
-		!slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 ||
-		sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
-		t.Errorf("NonRoot main %+v", sc)
+	vm := vmSpecOf(t, p)
+	if vm.SecurityLevel != "NonRoot" || vm.RunAsUser != 1000 || vm.RunAsGroup != 1000 {
+		t.Errorf("NonRoot vm %+v", vm)
 	}
-	if psc == nil || *psc.FSGroup != 1000 || *psc.RunAsUser != 1000 || !*psc.RunAsNonRoot {
-		t.Errorf("NonRoot pod %+v", psc)
-	}
-	// Absent security is NonRoot, as is an empty level.
 	c := agentClass()
 	c.Spec.Security = &v1alpha1.ClassSecurity{}
-	if got := render(t, c, box(v1alpha1.SandboxSpec{})).Spec.Containers[0].SecurityContext; *got.RunAsUser != 1000 {
+	if got := vmSpecOf(t, render(t, c, box(v1alpha1.SandboxSpec{}))); got.RunAsUser != 1000 {
 		t.Errorf("empty level: %+v", got)
 	}
 
-	// The class's own UID and GID, still without capabilities; one
-	// set alone leaves the other at 1000.
 	c = agentClass()
 	c.Spec.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(4242)), RunAsGroup: ptr(int64(5151))}
-	p = render(t, c, box(v1alpha1.SandboxSpec{}))
-	sc, psc = p.Spec.Containers[0].SecurityContext, p.Spec.SecurityContext
-	if *sc.RunAsUser != 4242 || *sc.RunAsGroup != 5151 || !*sc.RunAsNonRoot || *sc.AllowPrivilegeEscalation || *sc.Privileged ||
-		!slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 {
-		t.Errorf("NonRoot 4242:5151 main %+v", sc)
-	}
-	if *psc.RunAsUser != 4242 || *psc.RunAsGroup != 5151 || *psc.FSGroup != 5151 || !*psc.RunAsNonRoot {
-		t.Errorf("NonRoot 4242:5151 pod %+v", psc)
+	if got := vmSpecOf(t, render(t, c, box(v1alpha1.SandboxSpec{}))); got.RunAsUser != 4242 || got.RunAsGroup != 5151 {
+		t.Errorf("NonRoot 4242:5151 %+v", got)
 	}
 	c.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityNonRoot, RunAsUser: ptr(int64(2000))}
-	if sc := render(t, c, box(v1alpha1.SandboxSpec{})).Spec.Containers[0].SecurityContext; *sc.RunAsUser != 2000 || *sc.RunAsGroup != 1000 {
-		t.Errorf("runAsUser alone: %+v", sc)
+	if got := vmSpecOf(t, render(t, c, box(v1alpha1.SandboxSpec{}))); got.RunAsUser != 2000 || got.RunAsGroup != 1000 {
+		t.Errorf("runAsUser alone: %+v", got)
 	}
 
 	c = agentClass()
 	c.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityRoot, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN", "SYS_PTRACE"}}
-	p = render(t, c, box(v1alpha1.SandboxSpec{}))
-	sc = p.Spec.Containers[0].SecurityContext
-	if *sc.RunAsUser != 0 || *sc.Privileged || sc.Capabilities.Drop != nil || !slices.Equal(sc.Capabilities.Add, []corev1.Capability{"NET_ADMIN", "SYS_PTRACE"}) ||
-		sc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault || p.Spec.SecurityContext != nil {
-		t.Errorf("Root %+v", sc)
-	}
-	c.Spec.Security.AddCapabilities = nil
-	if sc := render(t, c, box(v1alpha1.SandboxSpec{})).Spec.Containers[0].SecurityContext; sc.Capabilities != nil {
-		t.Errorf("Root without additions: %+v", sc.Capabilities)
+	if got := vmSpecOf(t, render(t, c, box(v1alpha1.SandboxSpec{}))); got.SecurityLevel != "Root" || !slices.Equal(got.AddCapabilities, []string{"NET_ADMIN", "SYS_PTRACE"}) {
+		t.Errorf("Root %+v", got)
 	}
 
 	p = render(t, dockerClass(), box(v1alpha1.SandboxSpec{}))
-	sc = p.Spec.Containers[0].SecurityContext
-	if !*sc.Privileged || *sc.RunAsUser != 0 || sc.SeccompProfile.Type != corev1.SeccompProfileTypeUnconfined {
-		t.Errorf("Privileged %+v", sc)
-	}
-	m := p.Spec.Containers[0]
-	if m.ReadinessProbe == nil || !slices.Equal(m.ReadinessProbe.Exec.Command, []string{"boxe-guest-ready"}) {
-		t.Errorf("probe %+v", m.ReadinessProbe)
-	}
-	found := false
-	for _, vm := range m.VolumeMounts {
-		found = found || (vm.Name == VolumeDisk && vm.MountPath == "/var/lib/boxe/docker-store")
-	}
-	if !found {
-		t.Errorf("no disk mount: %v", m.VolumeMounts)
+	vm = vmSpecOf(t, p)
+	if vm.SecurityLevel != "Privileged" || !slices.Equal(vm.ReadyCommand, []string{"boxe-guest-ready"}) || vm.DiskMountPath != "/var/lib/boxe/docker-store" || vm.DiskSizeBytes <= 0 {
+		t.Errorf("Privileged %+v", vm)
 	}
 }
 
@@ -231,23 +190,23 @@ func TestSandboxChoices(t *testing.T) {
 	sb := box(v1alpha1.SandboxSpec{Image: "ghcr.io/acme/opencode:1.4", Command: []v1alpha1.CommandArg{"sh", "-c"},
 		Args: []v1alpha1.CommandArg{"echo $(HOME) $$"}, Env: []v1alpha1.EnvVar{{Name: "MODEL", Value: "$(SECRET)"}},
 		Resources: &v1alpha1.ResourcesMax{Memory: q("2Gi")}})
-	m := render(t, agentClass(), sb).Spec.Containers[0]
-	if m.Image != "ghcr.io/acme/opencode:1.4" || !slices.Equal(m.Command, []string{"sh", "-c"}) || !slices.Equal(m.Args, []string{"echo $$(HOME) $$$$"}) {
-		t.Errorf("image %s command %v args %v", m.Image, m.Command, m.Args)
+	p := render(t, agentClass(), sb)
+	vm := vmSpecOf(t, p)
+	if vm.Image != "ghcr.io/acme/opencode:1.4" || !slices.Equal(vm.Command, []string{"sh", "-c"}) || !slices.Equal(vm.Args, []string{"echo $(HOME) $$"}) {
+		t.Errorf("image %s command %v args %v", vm.Image, vm.Command, vm.Args)
 	}
-	if e := envOf(m); e["MODEL"] != "$$(SECRET)" || e["BOXE_DOCKER"] != "off" {
+	if e := envMap(vm.Env); e["MODEL"] != "$(SECRET)" || e["BOXE_DOCKER"] != "off" {
 		t.Errorf("env %v", e)
 	}
-	if m.Resources.Limits.Memory().String() != "2Gi" || m.Resources.Limits.Cpu().String() != "1" {
-		t.Errorf("resources %v", m.Resources.Limits)
-	}
-	if len(m.Ports) != 0 {
-		t.Errorf("unexpected ports %v", m.Ports)
+	m := p.Spec.Containers[0]
+	if m.Resources.Limits.Memory().String() != "2Gi" || m.Resources.Limits.Cpu().String() != "1" || vm.MemoryMiB != 2048 || vm.VCPUs != 1 {
+		t.Errorf("resources %v vm=%+v", m.Resources.Limits, vm)
 	}
 	// No choice: the class's defaults.
-	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{})).Spec.Containers[0]
-	if m.Image != "boxe/sandbox-base:dev" || m.Command != nil || m.Resources.Limits.Memory().String() != "1Gi" || m.Ports != nil {
-		t.Errorf("defaults: %s %v %v %v", m.Image, m.Command, m.Resources.Limits, m.Ports)
+	p = render(t, agentClass(), box(v1alpha1.SandboxSpec{}))
+	vm = vmSpecOf(t, p)
+	if vm.Image != "boxe/sandbox-base:dev" || vm.Command != nil || vm.MemoryMiB != 1024 {
+		t.Errorf("defaults: %+v", vm)
 	}
 }
 
@@ -328,14 +287,13 @@ func TestValidateClass(t *testing.T) {
 		c    *v1alpha1.SandboxClass
 		want string
 	}{
-		"runtime class not installed": {mut(func(s *v1alpha1.SandboxClassSpec) { s.RuntimeClassName = "runc" }), "not one of the install's"},
-		"star not alone":              {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"*", "x/"} }), "only entry"},
-		"tagged allowed entry":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"x/y:1"} }), "neither a repository"},
-		"max below default":           {mut(func(s *v1alpha1.SandboxClassSpec) { s.Resources.Max.CPU = q("500m") }), "below the default"},
-		"label outside boxe.ai":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.ai/"},
-		"label boxe.ai/class":         {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/class": "x"} }), "boxe sets it"},
-		"label boxe.ai/sandbox":       {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/sandbox": "x"} }), "boxe sets it"},
-		"trust env":                   {mut(func(s *v1alpha1.SandboxClassSpec) { s.Env = []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE"}} }), "boxe sets it"},
+		"star not alone":        {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"*", "x/"} }), "only entry"},
+		"tagged allowed entry":  {mut(func(s *v1alpha1.SandboxClassSpec) { s.Image.Allowed = []v1alpha1.ImagePattern{"x/y:1"} }), "neither a repository"},
+		"max below default":     {mut(func(s *v1alpha1.SandboxClassSpec) { s.Resources.Max.CPU = q("500m") }), "below the default"},
+		"label outside boxe.ai": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"app": "x"} }), "must start with boxe.ai/"},
+		"label boxe.ai/class":   {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/class": "x"} }), "boxe sets it"},
+		"label boxe.ai/sandbox": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Labels = map[string]v1alpha1.LabelValue{"boxe.ai/sandbox": "x"} }), "boxe sets it"},
+		"trust env":             {mut(func(s *v1alpha1.SandboxClassSpec) { s.Env = []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE"}} }), "boxe sets it"},
 		"caps not at Root": {mut(func(s *v1alpha1.SandboxClassSpec) {
 			s.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityPrivileged, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN"}}
 		}), "only at level Root"},
@@ -388,7 +346,7 @@ func TestPodRender(t *testing.T) {
 	if p.Name != sb.Name || p.Namespace != sb.Namespace || !Controls(sb, p) {
 		t.Fatalf("pod metadata %s/%s %v", p.Namespace, p.Name, p.OwnerReferences)
 	}
-	if p.Labels[LabelClass] != "agent" || p.Labels["boxe.ai/profile"] != "coding" || len(p.Annotations) != 0 {
+	if p.Labels[LabelClass] != "agent" || p.Labels["boxe.ai/profile"] != "coding" || len(p.Annotations) != 1 || p.Annotations[podspec.AnnotationVMSpec] == "" {
 		t.Fatalf("pod metadata labels=%v annotations=%v", p.Labels, p.Annotations)
 	}
 	other := *sb

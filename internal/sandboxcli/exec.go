@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
@@ -147,7 +148,13 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	if c.Exec == nil {
 		return errors.New("no exec client configured")
 	}
-	err = c.Exec.Exec(ctx, ns, pod.Name, container, command, s)
+	wrapped := []string{"/app", "guest-exec", "--sock", podspec.AnchorSockPath}
+	if tty {
+		wrapped = append(wrapped, "--tty")
+	}
+	wrapped = append(wrapped, "--")
+	wrapped = append(wrapped, command...)
+	err = c.Exec.Exec(ctx, ns, pod.Name, container, wrapped, s)
 	var code utilexec.ExitError
 	switch {
 	case err == nil:
@@ -172,6 +179,9 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 // controlled by this Sandbox.
 func boxePod(ctx context.Context, c *Clients, sb *v1alpha1.Sandbox) (*corev1.Pod, error) {
 	ns, name, st := sb.Namespace, sb.Name, sb.Status
+	if st.Phase == v1alpha1.SandboxPaused {
+		return nil, fmt.Errorf("Sandbox %s/%s is Paused; resume it first with: boxectl sandbox resume %s -n %s", ns, name, name, ns)
+	}
 	s := SummaryOfSandbox(sb)
 	if !s.Bound || st.PodUID == "" {
 		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Pod (state %s)", ns, name, s.State)

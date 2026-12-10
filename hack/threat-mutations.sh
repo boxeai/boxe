@@ -36,24 +36,24 @@ MUTATIONS=(
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
   "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|TRACE and CONNECT refused on a credential slot even with routes omitted"
-  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
+  "pod-unprivileged|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's unprivileged Anchor Pod rule on Sandbox pods"
   "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
   "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
   "class-own-labels|deploy/charts/boxe/templates/boxe-sandbox-class.yaml|./internal/sandboxreconcile|^TestClassOwnLabelGuard$|admission's guard on a class's own boxe.ai/ labels on a Sandbox pod"
   "settings-trust-domain|deploy/charts/boxe/templates/boxe-install-settings.yaml|./internal/sandboxreconcile|^TestInstallSettingsGuard$|admission's refusal to change the install's trust domain"
-  "egress-runtime-class|internal/egress/authn.go|./internal/egress|^TestAuthenticate|boxe-egress's refusal of a Sandbox pod off the allowed RuntimeClasses"
-  "identity-runtime-class|internal/identity/token.go|./internal/identity|^TestMintSandboxToken|boxe-identity's refusal to mint a Sandbox Token for a pod off the allowed RuntimeClasses"
+  "egress-node-authorizer|internal/egress/authn.go|./internal/egress|^TestAuthenticate|boxe-egress's node-authorizer cross-node refusal"
+  "identity-system-ns|internal/identity/token.go|./internal/identity|^TestMintSandboxToken|boxe-identity's refusal to mint a Sandbox Token in system namespaces"
 )
 
 # old and new text of each mutation (literal; old must occur exactly once).
 old_new() {
   case "$1" in
   uid-check)
-    OLD=$'\tif string(pod.UID) != tok.PodUID {\n\t\treturn nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch}\n\t}'
+    OLD=$'\tif string(runnerPod.UID) != tok.PodUID {\n\t\treturn nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch, Detail: "runner pod UID mismatch"}\n\t}'
     NEW=$'\t_ = tok.PodUID' ;;
   source-ip-check)
-    OLD=$'\tif err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap() {'
-    NEW=$'\tif false && (err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap()) {' ;;
+    OLD=$'\tif tok.NodeName != "" && tok.NodeName != runnerNode {'
+    NEW=$'\tif false && tok.NodeName != "" && tok.NodeName != runnerNode {' ;;
   secret-namespace)
     OLD=$'\tif !pol.Allowed(sbxNS, secretNS) {'
     NEW=$'\tif false && !pol.Allowed(sbxNS, secretNS) {' ;;
@@ -78,8 +78,8 @@ old_new() {
   trace-connect)
     OLD=$'\tif s.alts[0].cred != nil && neverCredentialed(r.Method) {'
     NEW=$'\tif false {' ;;
-  pod-runtime-class)
-    OLD=$'  - expression: variables.runtimeClass != \'\' && variables.runtimeClass in variables.allowed\n'
+  pod-unprivileged)
+    OLD=$'  - expression: size(variables.privilegedContainers) == 0\n'
     NEW=$'  - expression: "true"\n' ;;
   pod-token)
     OLD=$'  - expression: object.spec.?automountServiceAccountToken.orValue(true) == false\n'
@@ -93,12 +93,12 @@ old_new() {
   settings-trust-domain)
     OLD=$'      object.data[\'trustDomain\'] == oldObject.data[\'trustDomain\'])'
     NEW=$'      true)' ;;
-  egress-runtime-class)
-    OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {'
+  egress-node-authorizer)
+    OLD=$'\tif pod.Spec.NodeName == "" || pod.Spec.NodeName != runnerNode {'
     NEW=$'\tif false {' ;;
-  identity-runtime-class)
-    OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {'
-    NEW=$'\tif false {' ;;
+  identity-system-ns)
+    OLD=$'\tif sandboxpod.InSystemNamespace(pod) {'
+    NEW=$'\tif false && sandboxpod.InSystemNamespace(pod) {' ;;
   *) echo "unknown mutation $1" >&2; return 1 ;;
   esac
 }

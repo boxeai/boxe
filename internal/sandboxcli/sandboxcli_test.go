@@ -74,7 +74,7 @@ func TestCreateFlagSet(t *testing.T) {
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "from-snapshot", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
@@ -476,7 +476,8 @@ func TestExecRunsInTheBoundPod(t *testing.T) {
 		t.Fatalf("exit %d: %q %s", code, out, errOut)
 	}
 	r := w.exec.runs[0]
-	if r.ns != testNS || r.pod != sbxName || r.container != "side" || !slices.Equal(r.command, []string{"echo", "-n", "hello"}) || r.stdin || r.tty {
+	wantExec := []string{"/app", "guest-exec", "--sock", "/var/run/boxe-runner/guest.sock", "--", "echo", "-n", "hello"}
+	if r.ns != testNS || r.pod != sbxName || r.container != "side" || !slices.Equal(r.command, wantExec) || r.stdin || r.tty {
 		t.Fatalf("exec %+v", r)
 	}
 	// The command's exit code is boxectl's.
@@ -490,7 +491,8 @@ func TestExecRunsInTheBoundPod(t *testing.T) {
 		t.Fatalf("shell: exit %d %s", code, errOut)
 	}
 	r = w.exec.runs[len(w.exec.runs)-1]
-	if r.container != "main" || !r.stdin || r.tty || !slices.Equal(r.command, shellCommand) {
+	wantShell := append([]string{"/app", "guest-exec", "--sock", "/var/run/boxe-runner/guest.sock", "--"}, shellCommand...)
+	if r.container != "main" || !r.stdin || r.tty || !slices.Equal(r.command, wantShell) {
 		t.Fatalf("shell %+v", r)
 	}
 }
@@ -548,7 +550,7 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 		t.Errorf("coding %+v", cod)
 	}
 	code, out, _ = w.run("", "classes")
-	if code != ExitOK || !strings.Contains(out, "Class:     bare (NonRoot, RuntimeClass kata-qemu)") ||
+	if code != ExitOK || !strings.Contains(out, "Class:     bare (NonRoot)") ||
 		!strings.Contains(out, "python:3.13-alpine (also allowed: ghcr.io/acme/)") {
 		t.Fatalf("text:\n%s", out)
 	}

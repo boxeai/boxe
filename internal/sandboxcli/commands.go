@@ -33,19 +33,20 @@ func (e *envFlag) Set(v string) error {
 
 // createOpts are create's choices.
 type createOpts struct {
-	class, image, entrypoint, cpu, memory string
-	env                                   envFlag
-	noWait                                bool
-	timeout                               time.Duration
+	class, fromSnapshot, image, entrypoint, cpu, memory string
+	env                                                 envFlag
+	noWait                                              bool
+	timeout                                             time.Duration
 }
 
 // createFlags defines create's flags. TestCreateFlagSet lists them: none
 // may set labels, annotations, security, a policy or anything else the
 // class decides.
 func createFlags(env Env) (*flags, *createOpts) {
-	f := newFlags(env, "create", "<name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]").withOutput()
+	f := newFlags(env, "create", "<name> --class <class> [--from-snapshot <snap>] [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]").withOutput()
 	o := &createOpts{}
 	f.fs.StringVar(&o.class, "class", "", "the SandboxClass to make the Sandbox from (required): it decides the Sandbox's labels, and so its policies, and its security level.")
+	f.fs.StringVar(&o.fromSnapshot, "from-snapshot", "", "Ready SandboxSnapshot name in the same namespace to restore (template resume or live fork).")
 	f.fs.StringVar(&o.image, "image", "", "the image to run instead of the class's default; the class must allow it.")
 	f.fs.Var(&o.env, "env", "`NAME=VALUE` to add to the Sandbox's environment (repeatable); a name the class sets is refused.")
 	f.fs.StringVar(&o.cpu, "cpu", "", "CPU `quantity` instead of the class's default, at most its max.")
@@ -83,7 +84,7 @@ func runCreate(args []string, env Env) error {
 	// --entrypoint its ENTRYPOINT, as docker run does: an image's own
 	// entrypoint (boxe-guest-init in the base image) keeps running unless
 	// asked otherwise.
-	req := CreateRequest{Namespace: ns, Name: name, Class: o.class, Image: o.image, Env: o.env, CPU: o.cpu, Memory: o.memory, Args: after}
+	req := CreateRequest{Namespace: ns, Name: name, Class: o.class, FromSnapshot: o.fromSnapshot, Image: o.image, Env: o.env, CPU: o.cpu, Memory: o.memory, Args: after}
 	if o.entrypoint != "" {
 		req.Command = []string{o.entrypoint}
 	}

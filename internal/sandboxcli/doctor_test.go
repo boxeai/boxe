@@ -24,9 +24,7 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/capublish"
-	"github.com/boxeai/boxe/internal/fence"
 	"github.com/boxeai/boxe/internal/installsettings"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 const (
@@ -38,6 +36,13 @@ func deploymentObj(name string, replicas, available int32) *appsv1.Deployment {
 	return &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: sysNS, Name: name},
 		Spec:   appsv1.DeploymentSpec{Replicas: &replicas},
 		Status: appsv1.DeploymentStatus{AvailableReplicas: available}}
+}
+
+func daemonSetObj(name string, desired, available int32) *appsv1.DaemonSet {
+	return &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Namespace: sysNS, Name: name},
+		Status:     appsv1.DaemonSetStatus{DesiredNumberScheduled: desired, NumberAvailable: available},
+	}
 }
 
 // nodeObj is a sandbox node, Ready and tainted.
@@ -81,14 +86,15 @@ func healthyInstall(t *testing.T) *world {
 		bundleObj(bundleEgressMITM, "boxe.ai/egress-mitm"),
 		bundleObj(bundleGuestTrust, "boxe.ai/guest-trust"),
 		bundleObj(publicRoots, publicRootsSigner),
-		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testNS, Labels: map[string]string{labelEnabled: "true", sandboxbinding.LabelFenced: "true"}}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: testNS, Labels: map[string]string{labelEnabled: "true"}}},
+		daemonSetObj("boxe-runner", 1, 1),
 	)
 	for _, name := range slices.Concat(coreComponents, optionalComponents) {
 		o.kube = append(o.kube, deploymentObj(name, 2, 2))
 	}
 	w := newWorld(t, o)
 	w.kube.Resources = []*metav1.APIResourceList{
-		apiResources(v1alpha1.GroupVersion.String(), "sandboxes", "sandboxclasses", "egresspolicies"),
+		apiResources(v1alpha1.GroupVersion.String(), "sandboxes", "sandboxclasses", "sandboxsnapshots", "egresspolicies"),
 	}
 	w.allowUse(true)
 	return w
@@ -139,7 +145,7 @@ func TestDoctorHealthyInstall(t *testing.T) {
 	if code != ExitOK || !d.OK || d.Namespace != testNS {
 		t.Fatalf("exit %d, ok %v, namespace %q: %s", code, d.OK, d.Namespace, errOut)
 	}
-	want := []string{"api", "install-settings", "components", "runtime-classes", "sandbox-nodes",
+	want := []string{"api", "install-settings", "components", "sandbox-nodes",
 		"trust-bundles", "namespace", "sandbox-classes", "egress-policies"}
 	var got []string
 	for _, c := range d.Checks {
@@ -240,7 +246,7 @@ func TestDoctorChecks(t *testing.T) {
 			finding: "does not serve boxe.ai/v1alpha1", fix: "deploy/charts/boxe/crds/"},
 		{name: "api kind not served", check: "api", status: CheckFail,
 			arrange: func(_ *testing.T, w *world) {
-				w.kube.Resources[0] = apiResources(v1alpha1.GroupVersion.String(), "sandboxes", "sandboxclasses")
+				w.kube.Resources[0] = apiResources(v1alpha1.GroupVersion.String(), "sandboxes", "sandboxclasses", "sandboxsnapshots")
 			},
 			finding: "does not serve egresspolicies.boxe.ai", fix: "deploy/charts/boxe/crds/"},
 		{name: "api discovery refused", check: "api", status: CheckUnknown,
@@ -259,17 +265,20 @@ func TestDoctorChecks(t *testing.T) {
 			finding: "is not a RuntimeClass name", fix: "upgrade the release"},
 		{name: "install settings refused", check: "install-settings", status: CheckUnknown,
 			arrange: forbidKube("get", "configmaps"), finding: "cannot get configmaps boxe-system/boxe-install: Forbidden"},
-		{name: "runtime classes unknown without settings", check: "runtime-classes", status: CheckUnknown,
-			arrange: forbidKube("get", "configmaps"), finding: "install settings are not known"},
 
 		{name: "component not installed", check: "components", status: CheckFail,
 			arrange: func(t *testing.T, w *world) {
 				must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, "boxe-identity", metav1.DeleteOptions{}))
 			},
-			finding: "5 of 6 Deployments available: boxe-identity not installed", fix: "helm upgrade --install boxe"},
+			finding: "boxe-identity not installed", fix: "helm upgrade --install boxe"},
+		{name: "runner daemonset not installed", check: "components", status: CheckFail,
+			arrange: func(t *testing.T, w *world) {
+				must(t, w.kube.AppsV1().DaemonSets(sysNS).Delete(ctx, "boxe-runner", metav1.DeleteOptions{}))
+			},
+			finding: "daemonset/boxe-runner not installed", fix: "helm upgrade --install boxe"},
 		{name: "component short of replicas", check: "components", status: CheckFail,
 			arrange: setDeployment("boxe-egress", 2, 1),
-			finding: "5 of 6 Deployments available: boxe-egress has 1 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
+			finding: "boxe-egress has 1 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
 		{name: "component scaled to zero", check: "components", status: CheckFail,
 			arrange: setDeployment("boxe-controller", 0, 0),
 			finding: "boxe-controller has 0 of 0 replicas available", fix: "kubectl -n boxe-system describe"},
@@ -286,7 +295,7 @@ func TestDoctorChecks(t *testing.T) {
 					must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, opt, metav1.DeleteOptions{}))
 				}
 			},
-			finding: "4 of 4 Deployments available"},
+			finding: "4 of 4 Deployments + boxe-runner DaemonSet available"},
 		{name: "installed optional identity add-on unhealthy", check: "components", status: CheckFail,
 			arrange: func(t *testing.T, w *world) {
 				setSettings(map[string]string{
@@ -297,13 +306,7 @@ func TestDoctorChecks(t *testing.T) {
 				must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, "boxe-credprovider-aws", metav1.DeleteOptions{}))
 				setDeployment("boxe-identity", 2, 0)(t, w)
 			},
-			finding: "4 of 5 Deployments available: boxe-identity has 0 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
-
-		{name: "runtime class missing", check: "runtime-classes", status: CheckFail,
-			arrange: setSettings(map[string]string{installsettings.KeyTrustDomain: testTD, installsettings.KeySandboxRuntimeClasses: "kata-qemu,kata-clh"}),
-			finding: "RuntimeClass kata-clh named in sandboxRuntimeClasses does not exist", fix: "settings.sandboxRuntimeClasses"},
-		{name: "runtime classes refused", check: "runtime-classes", status: CheckUnknown,
-			arrange: forbidKube("get", "runtimeclasses"), finding: "cannot get runtimeclasses.node.k8s.io kata-qemu: Forbidden"},
+			finding: "boxe-identity has 0 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
 
 		{name: "no sandbox node", check: "sandbox-nodes", status: CheckFail,
 			arrange: setNode(func(n *corev1.Node) { n.Labels = nil }),
@@ -342,12 +345,6 @@ func TestDoctorChecks(t *testing.T) {
 		{name: "namespace not opted in", check: "namespace", status: CheckFail,
 			arrange: setNamespaceLabels(nil),
 			finding: "research is not a sandbox namespace", fix: "kubectl label namespace research boxe.ai/enabled=true"},
-		{name: "namespace enabled but not fenced", check: "namespace", status: CheckFail,
-			arrange: setNamespaceLabels(map[string]string{labelEnabled: "true"}),
-			finding: "research is enabled but not fenced", fix: "logs deployment/boxe-controller"},
-		{name: "namespace fenced but no longer enabled", check: "namespace", status: CheckWarn,
-			arrange: setNamespaceLabels(map[string]string{sandboxbinding.LabelFenced: "true"}),
-			finding: "research is fenced, but no longer labelled boxe.ai/enabled=true", fix: "kubectl label namespace research boxe.ai/enabled=true"},
 		{name: "namespace refused", check: "namespace", status: CheckUnknown,
 			arrange: forbidKube("get", "namespaces"), finding: "cannot get namespaces research: Forbidden"},
 
@@ -433,7 +430,7 @@ func TestDoctorJSONShape(t *testing.T) {
 	if err := dec.Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Namespace == nil || got.OK == nil || len(got.Checks) != 9 {
+	if got.Namespace == nil || got.OK == nil || len(got.Checks) != 8 {
 		t.Fatalf("output %s", out)
 	}
 	// Every check carries the same four keys, fix included when empty.
@@ -455,12 +452,12 @@ func TestDoctorText(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	for _, want := range []string{
-		"ok       api               sandboxes, sandboxclasses and egresspolicies are served at boxe.ai/v1alpha1\n",
-		"fail     components        5 of 6 Deployments available: boxe-egress has 0 of 2 replicas available\n" +
-			"                           fix: read why its pods are not Ready: kubectl -n boxe-system describe deployment,pods (docs/guides/operations.md)\n",
+		"ok       api               sandboxes, sandboxclasses, sandboxsnapshots and egresspolicies are served at boxe.ai/v1alpha1\n",
+		"fail     components        component health issues: boxe-egress has 0 of 2 replicas available\n" +
+			"                           fix: read why its pods are not Ready: kubectl -n boxe-system describe deployment,daemonset,pods (docs/guides/operations.md)\n",
 		"unknown  sandbox-nodes     cannot list nodes: Forbidden: ",
 		"ok       egress-policies   1 of 1 EgressPolicies in research Accepted\n",
-		"\n9 checks: 7 ok, 0 warn, 1 fail, 1 unknown\n",
+		"\n8 checks: 6 ok, 0 warn, 1 fail, 1 unknown\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -496,8 +493,8 @@ func TestDoctorUsageAndConnect(t *testing.T) {
 // server-only packages that own those names; this holds each name to its
 // owner, and the component list to the chart's Deployments.
 func TestDoctorNamesMatchInstall(t *testing.T) {
-	if labelEnabled != fence.LabelEnabled {
-		t.Errorf("labelEnabled %q, internal/fence has %q", labelEnabled, fence.LabelEnabled)
+	if labelEnabled != "boxe.ai/enabled" {
+		t.Errorf("labelEnabled %q, want boxe.ai/enabled", labelEnabled)
 	}
 	for got, want := range map[string]string{
 		bundleComponentIdentity: capublish.Known["component-identity"].TrustBundle,

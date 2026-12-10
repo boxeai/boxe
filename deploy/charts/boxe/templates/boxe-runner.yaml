@@ -1,0 +1,287 @@
+# boxe-runner: per-sandbox-node privileged DaemonSet that watches Anchor Pods
+# scheduled to its node and runs jailed Firecracker microVMs in host systemd
+# transient services with per-VM host netns/nftables fences and channel-bound
+# mTLS terminators to boxe-egress.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: boxe-runner
+  namespace: boxe-system
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: boxe-runner-id
+  namespace: boxe-system
+spec:
+  secretName: boxe-runner-id
+  secretTemplate:
+    labels: {app.kubernetes.io/part-of: boxe}
+  uris:
+  - {{ printf "spiffe://%s/ns/boxe-system/sa/boxe-runner" .Values.settings.trustDomain | quote }}
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, client auth]
+  issuerRef: {name: boxe-component-ca-intermediate, kind: Issuer, group: cert-manager.io}
+---
+# Minimal RBAC: read-only watch of Pods (filtered to spec.nodeName in the
+# informer), read-only watch of SandboxSnapshots, and node-scoped status-only
+# writes on sandboxsnapshots/status (guarded by boxe-runner-snapshot-status).
+# No Secrets, no Sandboxes, no SandboxClasses, no EgressPolicies, no Pod writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: boxe-runner
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [create, patch]
+- apiGroups: [boxe.ai]
+  resources: [sandboxsnapshots]
+  verbs: [get, list, watch]
+- apiGroups: [boxe.ai]
+  resources: [sandboxsnapshots/status]
+  verbs: [patch, update]
+---
+# Node-scoped guard on boxe-runner writing sandboxsnapshots/status: admits a
+# status write only when object.metadata.labels['boxe.ai/node'] equals the
+# runner token's node-name claim and controller-owned status fields are unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: boxe-runner-snapshot-status
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [boxe.ai]
+      apiVersions: [v1alpha1]
+      operations: [UPDATE]
+      resources: [sandboxsnapshots/status]
+  matchConditions:
+  - name: is-boxe-runner
+    expression: request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-runner'
+  variables:
+  - name: snapNode
+    expression: object.metadata.?labels[?'boxe.ai/node'].orValue('')
+  - name: callerNodes
+    expression: request.userInfo.?extra[?'authentication.kubernetes.io/node-name'].orValue([])
+  validations:
+  - expression: variables.snapNode != '' && size(variables.callerNodes) == 1 && variables.snapNode == variables.callerNodes[0]
+    message: 'boxe-runner may update status only for SandboxSnapshots labelled with its own node'
+    reason: Forbidden
+  - expression: >-
+      object.?status.?node.orValue('') == oldObject.?status.?node.orValue('') &&
+      object.?status.?sourceSandboxUID.orValue('') == oldObject.?status.?sourceSandboxUID.orValue('') &&
+      object.?status.?sourcePodUID.orValue('') == oldObject.?status.?sourcePodUID.orValue('') &&
+      object.?status.?class == oldObject.?status.?class &&
+      object.?status.?resources == oldObject.?status.?resources &&
+      object.?status.?observedGeneration.orValue(0) == oldObject.?status.?observedGeneration.orValue(0)
+    message: 'boxe-runner may not modify controller-owned SandboxSnapshot status fields'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: boxe-runner-snapshot-status
+spec:
+  policyName: boxe-runner-snapshot-status
+  validationActions: [Deny]
+---
+# Guard metadata.labels['boxe.ai/node'] on SandboxSnapshots: only boxe-controller
+# may bind or modify a snapshot's node label so users cannot wedge snapshots or
+# strip the node label before deletion to leak host XFS snapshot directories.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: boxe-snapshot-node-label
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [boxe.ai]
+      apiVersions: [v1alpha1]
+      operations: [CREATE, UPDATE]
+      resources: [sandboxsnapshots]
+  matchConditions:
+  - name: not-boxe-controller
+    expression: request.userInfo.username != 'system:serviceaccount:boxe-system:boxe-controller'
+  validations:
+  - expression: >-
+      request.operation == 'CREATE'
+        ? !object.metadata.?labels[?'boxe.ai/node'].hasValue()
+        : object.metadata.?labels[?'boxe.ai/node'].orValue('') == oldObject.metadata.?labels[?'boxe.ai/node'].orValue('') &&
+          object.metadata.?labels[?'boxe.ai/node'].hasValue() == oldObject.metadata.?labels[?'boxe.ai/node'].hasValue()
+    message: 'only boxe-controller may set or modify label boxe.ai/node on a SandboxSnapshot'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: boxe-snapshot-node-label
+spec:
+  policyName: boxe-snapshot-node-label
+  validationActions: [Deny]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: boxe-runner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: boxe-runner
+subjects:
+- kind: ServiceAccount
+  name: boxe-runner
+  namespace: boxe-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: boxe-runner
+  namespace: boxe-system
+  labels:
+    app.kubernetes.io/name: boxe-runner
+    app.kubernetes.io/part-of: boxe
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: boxe-runner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: boxe-runner
+        app.kubernetes.io/part-of: boxe
+    spec:
+      serviceAccountName: boxe-runner
+      hostPID: false
+      hostNetwork: false
+      nodeSelector:
+        boxe.ai/sandbox-node: "true"
+      tolerations:
+      - key: boxe.ai/sandbox-node
+        operator: Exists
+        effect: NoSchedule
+      containers:
+      - name: runner
+        image: {{ include "boxe.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+        - runner
+        - --data-dir=/var/lib/boxe-runner
+        - --egress-addr=boxe-egress.boxe-system.svc.cluster.local:8443
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        - --cert=/var/run/boxe-certs/tls.crt
+        - --key=/var/run/boxe-certs/tls.key
+        - --trust-bundle=/var/run/boxe-certs/ca.pem
+        - --guest-trust-bundle=/var/run/boxe-guest-trust/ca-bundle.pem
+        - --egress-token=/var/run/secrets/boxe-egress/token
+        - --health-listen=:8081
+        - --metrics-listen=:9091
+        ports:
+        - {name: health, containerPort: 8081}
+        - {name: metrics, containerPort: 9091}
+        readinessProbe:
+          httpGet: {path: /readyz, port: health}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /healthz, port: health}
+          periodSeconds: 10
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {memory: 1Gi}
+        env:
+        - name: BOXE_TRUST_DOMAIN
+          valueFrom:
+            configMapKeyRef:
+              name: boxe-install
+              key: trustDomain
+              optional: false
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+          privileged: true
+        volumeMounts:
+        - name: runner-id
+          mountPath: /var/run/boxe-certs
+          readOnly: true
+        - name: guest-trust
+          mountPath: /var/run/boxe-guest-trust
+          readOnly: true
+        - name: egress-token
+          mountPath: /var/run/secrets/boxe-egress
+          readOnly: true
+        - name: data-dir
+          mountPath: /var/lib/boxe-runner
+        - name: dbus
+          mountPath: /run/dbus/system_bus_socket
+        - name: netns
+          mountPath: /run/netns
+          mountPropagation: Bidirectional
+        - name: kubelet-pods
+          mountPath: /var/lib/kubelet/pods
+          mountPropagation: HostToContainer
+        - name: kvm
+          mountPath: /dev/kvm
+        - name: tun
+          mountPath: /dev/net/tun
+      volumes:
+      - name: runner-id
+        projected:
+          sources:
+          - secret:
+              name: boxe-runner-id
+              items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+          - clusterTrustBundle:
+              signerName: boxe.ai/component-identity
+              labelSelector: {}
+              path: ca.pem
+      - name: guest-trust
+        projected:
+          sources:
+          - clusterTrustBundle:
+              signerName: boxe.ai/guest-trust
+              labelSelector: {}
+              path: ca-bundle.pem
+      - name: egress-token
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: boxe-egress
+              expirationSeconds: 3600
+              path: token
+      - name: data-dir
+        hostPath:
+          path: /var/lib/boxe-runner
+          type: DirectoryOrCreate
+      - name: dbus
+        hostPath:
+          path: /run/dbus/system_bus_socket
+          type: Socket
+      - name: netns
+        hostPath:
+          path: /run/netns
+          type: DirectoryOrCreate
+      - name: kubelet-pods
+        hostPath:
+          path: /var/lib/kubelet/pods
+          type: Directory
+      - name: kvm
+        hostPath:
+          path: /dev/kvm
+          type: CharDevice
+      - name: tun
+        hostPath:
+          path: /dev/net/tun
+          type: CharDevice

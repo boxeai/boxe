@@ -20,6 +20,9 @@ import (
 // BoxeSandboxGVR is the boxe Sandbox resource.
 var BoxeSandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 
+// BoxeSnapshotGVR is the boxe SandboxSnapshot resource.
+var BoxeSnapshotGVR = v1alpha1.GroupVersion.WithResource("sandboxsnapshots")
+
 // KindBoxeSandbox is the kind a Summary is of: a boxe Sandbox.
 const KindBoxeSandbox = "Sandbox"
 

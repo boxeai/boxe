@@ -49,6 +49,7 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
@@ -191,13 +192,7 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 	if len(c.Name) > 63 || !dnsLabel.MatchString(c.Name) {
 		add("name %q is not a DNS label of at most 63 characters", c.Name)
 	}
-	switch {
-	case sp.RuntimeClassName == "":
-		add("runtimeClassName is required")
-	case !slices.Contains(s.RuntimeClasses, sp.RuntimeClassName):
-		add("runtimeClassName %s is not one of the install's sandboxRuntimeClasses [%s] (ConfigMap boxe-system/boxe-install)",
-			sp.RuntimeClassName, strings.Join(s.RuntimeClasses, ","))
-	}
+	_ = s
 	if err := installsettings.ValidateImage(sp.Image.Default); err != nil {
 		add("image.default: %v", err)
 	}
@@ -527,9 +522,6 @@ func maxOf(c *v1alpha1.SandboxClass, cpu bool) *v1alpha1.Quantity {
 	}
 }
 
-// literal escapes s so the kubelet's $(VAR) expansion gives back s.
-func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
-
 // Render returns the pod template for Sandbox sb of class c, or why there
 // is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed or
 // EnvNotAllowed.
@@ -555,132 +547,123 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		tol = append(tol, pl.Tolerations...)
 	}
 
-	var env []corev1.EnvVar
+	var envStrings []string
 	for _, n := range TrustEnv {
-		env = append(env, corev1.EnvVar{Name: n, Value: TrustBundle})
+		envStrings = append(envStrings, n+"="+TrustBundle)
 	}
 	for _, e := range append(append([]v1alpha1.EnvVar(nil), sp.Env...), sb.Spec.Env...) {
-		env = append(env, corev1.EnvVar{Name: e.Name, Value: literal(e.Value)})
+		envStrings = append(envStrings, e.Name+"="+e.Value)
 	}
-	res := corev1.ResourceList{corev1.ResourceCPU: r.CPU, corev1.ResourceMemory: r.Memory}
-	main := corev1.Container{
-		Name:            ContainerMain,
-		Image:           r.Image,
-		Env:             env,
-		Resources:       corev1.ResourceRequirements{Requests: res, Limits: res.DeepCopy()},
-		SecurityContext: mainSecurity(r, sp.Security),
-		VolumeMounts:    []corev1.VolumeMount{{Name: VolumeTrust, MountPath: TrustDir, ReadOnly: true}},
+
+	vcpus := int((r.CPU.MilliValue() + 999) / 1000)
+	if vcpus < 1 {
+		vcpus = 1
+	}
+	memMiB := int((r.Memory.Value() + (1<<20 - 1)) / (1 << 20))
+	if memMiB < 128 {
+		memMiB = 128
+	}
+
+	vmSpec := podspec.VMSpec{
+		Image:         r.Image,
+		VCPUs:         vcpus,
+		MemoryMiB:     memMiB,
+		Env:           envStrings,
+		SecurityLevel: string(r.Level),
+		Paused:        sb.Spec.Paused,
+		Hostname:      sb.Name,
+	}
+	if sb.Spec.FromSnapshot != nil {
+		vmSpec.FromSnapshot = *sb.Spec.FromSnapshot
+	}
+	if r.Level == v1alpha1.SecurityNonRoot {
+		vmSpec.RunAsUser = r.UID
+		vmSpec.RunAsGroup = r.GID
+	}
+	if r.Level == v1alpha1.SecurityRoot && sp.Security != nil {
+		for _, capName := range sp.Security.AddCapabilities {
+			vmSpec.AddCapabilities = append(vmSpec.AddCapabilities, string(capName))
+		}
 	}
 	for _, a := range sb.Spec.Command {
-		main.Command = append(main.Command, literal(string(a)))
+		vmSpec.Command = append(vmSpec.Command, string(a))
 	}
 	for _, a := range sb.Spec.Args {
-		main.Args = append(main.Args, literal(string(a)))
+		vmSpec.Args = append(vmSpec.Args, string(a))
 	}
-	if len(sp.ReadyCommand) > 0 {
-		var cmd []string
-		for _, a := range sp.ReadyCommand {
-			cmd = append(cmd, string(a))
-		}
-		main.ReadinessProbe = &corev1.Probe{ProbeHandler: corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: cmd}},
-			PeriodSeconds: 5, FailureThreshold: 60}
-	}
-	volumes := []corev1.Volume{
-		// The Guest bundle and the interception roots alone, straight from
-		// their ClusterTrustBundles.
-		{Name: VolumeTrust, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerGuestTrust), LabelSelector: &metav1.LabelSelector{}, Path: "ca-bundle.pem"}},
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerEgressMITM), LabelSelector: &metav1.LabelSelector{}, Path: "boxe-mitm.pem"}},
-		}}}},
-		// The forwarder's audience-scoped pod token and component CA bundle.
-		{Name: VolumeForwarder, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-			{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
-				Audience:          ForwarderAudience,
-				ExpirationSeconds: ptr(ForwarderTokenExpirationSeconds),
-				Path:              "token",
-			}},
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
-				SignerName:    ptr(SignerComponentIdentity),
-				LabelSelector: &metav1.LabelSelector{},
-				Path:          "ca.pem",
-			}},
-		}}}},
+	for _, a := range sp.ReadyCommand {
+		vmSpec.ReadyCommand = append(vmSpec.ReadyCommand, string(a))
 	}
 	if d := sp.Disk; d != nil {
 		size, _ := d.Size.Parse()
-		volumes = append(volumes, corev1.Volume{Name: VolumeDisk, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
-		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: VolumeDisk, MountPath: d.MountPath})
+		vmSpec.DiskMountPath = d.MountPath
+		vmSpec.DiskSizeBytes = size.Value()
 	}
-	td := s.TrustDomain
-	if td == "" {
-		td = "boxe.local"
+
+	vmSpecJSON, err := vmSpec.Marshal()
+	if err != nil {
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "encoding vm-spec: %v", err)
 	}
-	fwdImage := s.ForwarderImage
-	if fwdImage == "" {
-		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "boxe-controller has no forwarder image configured")
+
+	anchorImg := s.ForwarderImage
+	if anchorImg == "" {
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "boxe-controller has no anchor image configured")
 	}
-	if s.EgressAddr == "" {
-		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "boxe-controller has no boxe-egress address configured")
-	}
-	forwarder := corev1.Container{
-		Name:            ContainerForwarder,
-		Image:           fwdImage,
+
+	res := corev1.ResourceList{corev1.ResourceCPU: r.CPU, corev1.ResourceMemory: r.Memory}
+	anchorSC := nonRoot(podspec.AnchorUID, podspec.AnchorGID)
+	anchorSC.ReadOnlyRootFilesystem = ptr(true)
+	main := corev1.Container{
+		Name:            ContainerMain,
+		Image:           anchorImg,
 		ImagePullPolicy: s.ForwarderPullPolicy,
-		RestartPolicy:   ptr(corev1.ContainerRestartPolicyAlways),
-		Args:            []string{"forwarder"},
-		Env: []corev1.EnvVar{
-			{Name: "BOXE_EGRESS_ADDR", Value: s.EgressAddr},
-			{Name: "BOXE_TRUST_DOMAIN", Value: td},
-		},
-		Resources: corev1.ResourceRequirements{
-			Requests: corev1.ResourceList{
-				corev1.ResourceCPU:    resource.MustParse("10m"),
-				corev1.ResourceMemory: resource.MustParse("32Mi"),
-			},
-			Limits: corev1.ResourceList{
-				corev1.ResourceMemory: resource.MustParse("64Mi"),
-			},
-		},
-		SecurityContext: &corev1.SecurityContext{
-			RunAsNonRoot:             ptr(false),
-			RunAsUser:                ptr(int64(0)),
-			RunAsGroup:               ptr(int64(0)),
-			Privileged:               ptr(false),
-			AllowPrivilegeEscalation: ptr(false),
-			ReadOnlyRootFilesystem:   ptr(true),
-			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"NET_ADMIN"}},
-			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-		},
+		Args:            []string{"anchor", "--sock", podspec.AnchorSockPath},
+		Resources:       corev1.ResourceRequirements{Requests: res, Limits: res.DeepCopy()},
+		SecurityContext: anchorSC,
 		StartupProbe: &corev1.Probe{
-			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "forwarder", "ready"}}},
-			PeriodSeconds:    1,
-			FailureThreshold: 30,
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "anchor", "ready", "--sock", podspec.AnchorSockPath}}},
+			PeriodSeconds:    2,
+			FailureThreshold: 90,
 		},
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "forwarder", "ready"}}},
-			PeriodSeconds:    5,
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "anchor", "ready", "--sock", podspec.AnchorSockPath}}},
+			PeriodSeconds:    2,
 			FailureThreshold: 3,
 		},
 		VolumeMounts: []corev1.VolumeMount{
-			{Name: VolumeForwarder, MountPath: ForwarderDir, ReadOnly: true},
+			{Name: podspec.VolumeRunnerSock, MountPath: podspec.AnchorSockDir, ReadOnly: true},
+		},
+	}
+	volumes := []corev1.Volume{
+		{
+			Name: podspec.VolumeRunnerSock,
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory},
+			},
 		},
 	}
 	pod := corev1.PodTemplateSpec{
-		ObjectMeta: metav1.ObjectMeta{Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: labels,
+			Annotations: map[string]string{
+				podspec.AnnotationVMSpec: vmSpecJSON,
+			},
+		},
 		Spec: corev1.PodSpec{
-			RuntimeClassName:             ptr(sp.RuntimeClassName),
 			AutomountServiceAccountToken: ptr(false),
 			EnableServiceLinks:           ptr(false),
 			NodeSelector:                 nodeSel,
 			Tolerations:                  tol,
-			InitContainers:               []corev1.Container{forwarder},
-			Containers:                   []corev1.Container{main},
-			Volumes:                      volumes,
+			SecurityContext: &corev1.PodSecurityContext{
+				RunAsNonRoot:   ptr(true),
+				RunAsUser:      ptr(int64(podspec.AnchorUID)),
+				RunAsGroup:     ptr(int64(podspec.AnchorGID)),
+				FSGroup:        ptr(int64(podspec.AnchorGID)),
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+			Containers: []corev1.Container{main},
+			Volumes:    volumes,
 		},
-	}
-	if r.Level == v1alpha1.SecurityNonRoot {
-		pod.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(r.UID), RunAsGroup: ptr(r.GID),
-			FSGroup: ptr(r.GID), SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	}
 	return pod, nil
 }
@@ -689,30 +672,6 @@ func nonRoot(uid, gid int64) *corev1.SecurityContext {
 	return &corev1.SecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(uid), RunAsGroup: ptr(gid),
 		AllowPrivilegeEscalation: ptr(false), Privileged: ptr(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-}
-
-// mainSecurity is container main's security context at r's level.
-func mainSecurity(r Resolved, sec *v1alpha1.ClassSecurity) *corev1.SecurityContext {
-	switch r.Level {
-	case v1alpha1.SecurityRoot:
-		sc := &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(false),
-			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
-		if sec != nil && len(sec.AddCapabilities) > 0 {
-			// DECISION: capabilities only add.
-			sc.Capabilities = &corev1.Capabilities{}
-			for _, c := range sec.AddCapabilities {
-				sc.Capabilities.Add = append(sc.Capabilities.Add, corev1.Capability(c))
-			}
-		}
-		return sc
-	case v1alpha1.SecurityPrivileged:
-		return &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(true),
-			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}
-	case v1alpha1.SecurityNonRoot:
-	}
-	// The class's IDs, still with every capability dropped (SETUID
-	// and SETGID included) and no privilege escalation.
-	return nonRoot(r.UID, r.GID)
 }
 
 func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }
@@ -731,7 +690,7 @@ func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
 	}
 }
 
-// Pod renders the typed Kata Pod owned directly by Sandbox sb.
+// Pod renders the typed Anchor Pod owned directly by Sandbox sb.
 func Pod(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (*corev1.Pod, *Refusal) {
 	tpl, ref := Render(c, sb, s)
 	if ref != nil {
@@ -742,6 +701,7 @@ func Pod(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (*corev1.Po
 			Name:            sb.Name,
 			Namespace:       sb.Namespace,
 			Labels:          tpl.Labels,
+			Annotations:     tpl.Annotations,
 			OwnerReferences: []metav1.OwnerReference{OwnerRef(sb)},
 		},
 		Spec: tpl.Spec,
