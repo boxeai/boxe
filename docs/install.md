@@ -1,7 +1,7 @@
 ---
 title: Install
 weight: 3
-description: Install boxe with Helm on a Kubernetes cluster running Cilium, Kata Containers, and cert-manager.
+description: Install boxe with Helm on a Kubernetes cluster with Firecracker sandbox nodes and cert-manager.
 ---
 
 # Install
@@ -25,23 +25,21 @@ Install and manage cluster prerequisites with your normal tooling (Helm, Terrafo
 - **Kubernetes 1.37+** with GA `ClusterTrustBundle` (including volume projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`.
 - **Helm 4** configured for server-side apply.
 - **Separate sandbox and platform nodes:**
-  - Dedicate nodes for Sandbox microVMs with label `boxe.ai/sandbox-node=true` and taint `boxe.ai/sandbox-node=true:NoSchedule`.
-  - Run boxe's gateways, controllers, Credential Providers, and `cert-manager` on non-sandbox nodes. Zero boxe DaemonSets run on sandbox nodes.
+  - Dedicate `x86_64` Linux nodes for Sandbox microVMs with label `boxe.ai/sandbox-node=true` and taint `boxe.ai/sandbox-node=true:NoSchedule`.
+  - Run boxe's gateways, controllers, Credential Providers, and `cert-manager` on non-sandbox nodes. `boxe-runner` is the only boxe DaemonSet on sandbox nodes.
 
-### Cilium (1.20+)
+### Firecracker sandbox nodes
 
-Cilium enforces boxe's `boxe-fence` `NetworkPolicy` at the pod boundary.
+`boxe-runner` launches jailed Firecracker microVMs in host systemd transient services on every node labelled `boxe.ai/sandbox-node=true`. Each sandbox node requires:
 
-- Keep standard Kubernetes `NetworkPolicy` enforcement enabled (Cilium's default).
-- Set **`socketLB.hostNamespaceOnly=true`** (required whenever Cilium's socket-level load balancing is enabled, including kube-proxy replacement). Guest sockets live in the microVM kernel where host socket-LB hooks cannot see them; without this, ClusterIP Services such as `boxe-egress:8443` fail from inside Kata VMs.
+- **`/dev/kvm`** accessible on `x86_64` Linux with host **cgroup v2** (`MemoryMax` enforces each VM's memory limit).
+- **XFS with `reflink=1`** mounted at `/var/lib/boxe` (used for instant CoW rootfs clones and snapshots via `FICLONE`).
+- **Firecracker + jailer binaries** installed on the host (`/usr/local/bin/firecracker`, `/usr/local/bin/jailer`) and **Guest kernel + base rootfs** staged under `/var/lib/boxe/artifacts/` (see [`hack/fc-dev/stage-guest-artifacts.sh`](../hack/fc-dev/stage-guest-artifacts.sh)).
+- **systemd** with D-Bus accessible at `/run/dbus/system_bus_socket` so Firecracker microVMs survive `boxe-runner` DaemonSet rollouts.
 
-### Kata Containers
+### CNI with NetworkPolicy
 
-Kata provides the microVM boundary for Sandbox pods.
-
-- Scope Kata node components to sandbox nodes (`boxe.ai/sandbox-node: "true"` nodeSelector and toleration for taint `boxe.ai/sandbox-node`) and expose at least one microVM `RuntimeClass` (for example `kata-qemu` or `kata-clh`).
-- Set **`privileged_without_host_devices = true`** on containerd's Kata runtime handler before enabling `Privileged` `SandboxClass`es (the default in `kata-deploy`; verify on sandbox nodes).
-- List every exposed `RuntimeClass` you want Sandboxes to use in `settings.sandboxRuntimeClasses` when installing boxe.
+Any CNI that enforces standard Kubernetes `NetworkPolicy` (such as Cilium or Calico) to enforce deny-all NetworkPolicies on Anchor Pods and restrict `boxe-system` traffic. Guest microVM egress is fenced at the host by `boxe-runner`'s per-VM `netns` + `nftables` rules.
 
 ### cert-manager (1.17+)
 
@@ -50,7 +48,7 @@ Issues boxe's two CA roots, renewing intermediates (`component-identity`, `egres
 - Install with the **webhook enabled**.
 - Keep the default controller identity `system:serviceaccount:cert-manager:cert-manager` (enforced by `boxe-ca-issuer-guard`).
 
-For a working reference setup on kind, see [`hack/cilium-up.sh`](../hack/cilium-up.sh), [`deploy/kata/values.yaml`](../deploy/kata/values.yaml), and [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh).
+For a working reference two-node `kubeadm` cluster setup, see [`hack/fc-dev/proxmox-up.sh`](../hack/fc-dev/proxmox-up.sh), [`hack/fc-dev/cluster-up.sh`](../hack/fc-dev/cluster-up.sh), and [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh).
 
 ## Choose the install settings
 
@@ -59,7 +57,6 @@ Chart `settings.*` values render into ConfigMap `boxe-system/boxe-install` (read
 | Value | Default | Purpose |
 |---|---|---|
 | `settings.trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
-| `settings.sandboxRuntimeClasses` | `[kata-qemu]` | Allowed Kata `RuntimeClass`es for Sandbox pods. |
 | `settings.credentialProviders` | `[k8s.boxe.ai]` | Registered Credential Providers; add `aws.boxe.ai` (or set `addons.identity.enabled=true` for `sandboxJwt` alone) to deploy optional identity/STS add-ons ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
 
 See [Install settings](reference/install-settings.md) for all keys and flags.
@@ -81,7 +78,7 @@ Create `my-values.yaml` with your settings (released charts need no `image.*` ov
 
 ```yaml
 settings:
-  sandboxRuntimeClasses: [kata-qemu]
+  trustDomain: boxe.local
 ```
 
 Install from a release (`<version>` without `v`):
@@ -98,7 +95,7 @@ helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, and the core boxe workloads (`boxe-controller`, `boxe-egress`, `boxe-credprovider-k8s`), plus the one-time token-key init Job, `boxe-identity`, and `boxe-credprovider-aws` when those add-ons are enabled.
+The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, the `boxe-runner` DaemonSet on sandbox nodes, and the core boxe workloads (`boxe-controller`, `boxe-egress`, `boxe-credprovider-k8s`), plus the one-time token-key init Job, `boxe-identity`, and `boxe-credprovider-aws` when those add-ons are enabled.
 
 **Upgrading CRDs:** Helm does not upgrade `crds/`, so apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 
@@ -126,7 +123,7 @@ No Kubernetes Secret is readable until a cluster admin grants namespace access i
 
 ```shell
 helm -n boxe-system status boxe
-for d in deploy/boxe-controller deploy/boxe-egress deploy/boxe-credprovider-k8s; do
+for d in deploy/boxe-controller deploy/boxe-egress deploy/boxe-credprovider-k8s daemonset/boxe-runner; do
   kubectl -n boxe-system rollout status $d --timeout=300s
 done
 # If addons.identity.enabled=true or aws.boxe.ai is enabled, also check deploy/boxe-identity (and deploy/boxe-credprovider-aws).

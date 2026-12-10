@@ -6,7 +6,7 @@ description: Write SandboxClasses, grant their use in namespaces, create Sandbox
 
 # Sandboxes
 
-A `Sandbox` is one microVM with one stable identity, created from a cluster-scoped `SandboxClass` written by platform admins. Full field references: [SandboxClass](../reference/sandboxclass.md) and [Sandbox](../reference/sandbox.md).
+A `Sandbox` is one Firecracker microVM with one stable identity, created from a cluster-scoped `SandboxClass` written by platform admins. Full field references: [SandboxClass](../reference/sandboxclass.md), [Sandbox](../reference/sandbox.md), and [SandboxSnapshot](../reference/sandboxsnapshot.md).
 
 ## For platform admins
 
@@ -19,7 +19,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: agent}               # adds label boxe.ai/class: agent
 spec:
-  runtimeClassName: kata-qemu         # must be in boxe-install sandboxRuntimeClasses
   image:
     default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]                    # omit to allow default only; or exact repos / prefixes ending in /
@@ -30,7 +29,7 @@ spec:
   labels: {boxe.ai/profile: coding}
 ```
 
-boxe always enforces the node-protecting pod fields (Kata `RuntimeClass`, no default service-account token, no host namespaces/`hostPath`, exec-only probes, no pod annotations, `boxe-forwarder` sidecar, trust bundle mounted directly).
+boxe always enforces the node-protecting Anchor Pod fields via `boxe-sandbox-pod` admission (`runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `automountServiceAccountToken: false`, zero projected tokens, no host namespaces/`hostPath`, exec-only probes). The actual workload runs inside a jailed Firecracker microVM launched by `boxe-runner`.
 
 Every pod gets `boxe.ai/class: <class>` plus the class's `labels` (`boxe.ai/*`) for policy selection; `boxe.ai/sandbox: <name>` is derived from identity for single-Sandbox policies. Apply and verify acceptance:
 
@@ -44,13 +43,13 @@ Classes are read once per Sandbox at render time; editing or deleting a class do
 
 ### Security levels
 
-`security.level` controls privileges inside the Guest only (Cilium confinement is identical at every level):
+`security.level` controls `runc` workload privileges inside the Firecracker Guest only (the host `netns`/`nftables` fence and unprivileged Anchor Pod are identical at every level):
 
-| Level | Use for | Main container |
+| Level | Use for | Guest `runc` container |
 |---|---|---|
-| `NonRoot` (default) | Standard agents and scripts | UID/GID 1000 (or class `runAsUser`/`runAsGroup`, never 0), all capabilities dropped, no privilege escalation, `RuntimeDefault` seccomp |
-| `Root` | Package installs or specific capabilities | UID 0, runtime defaults + `addCapabilities` (no `CAP_` prefix, no `ALL`), `RuntimeDefault` seccomp |
-| `Privileged` | Nested Docker/containers | `privileged: true`, UID 0, `Unconfined` seccomp (requires sandbox-node `privileged_without_host_devices = true`) |
+| `NonRoot` (default) | Standard agents and scripts | UID/GID 1000 (or class `runAsUser`/`runAsGroup`, never 0), all capabilities dropped, no privilege escalation |
+| `Root` | Package installs or specific capabilities | UID 0, default root capabilities + `addCapabilities` (no `CAP_` prefix, no `ALL`) |
+| `Privileged` | Nested Docker and `kind` | Full capabilities inside the Firecracker microVM (no host devices exposed) |
 
 More examples: [`custom-uid.yaml`](../../examples/sandbox-classes/custom-uid.yaml), [`root.yaml`](../../examples/sandbox-classes/root.yaml), [`docker.yaml`](../../examples/sandbox-classes/docker.yaml).
 
@@ -90,6 +89,10 @@ boxectl sandbox create alice-opencode --class agent -n agents \
 
 boxectl sandbox shell alice-agent -n agents
 boxectl sandbox exec alice-agent -n agents -- ls /
+boxectl sandbox snapshot alice-snap --from alice-agent -n agents
+boxectl sandbox create alice-fork --class agent --from-snapshot alice-snap -n agents
+boxectl sandbox pause alice-agent -n agents
+boxectl sandbox resume alice-agent -n agents
 boxectl sandbox get alice-agent -n agents
 boxectl sandbox list -n agents
 boxectl sandbox delete alice-agent -n agents
@@ -109,21 +112,21 @@ spec:
   resources: {memory: 2Gi}
 ```
 
-- `Sandbox` specs are immutable; commands, args, and env are literal (no `$(VAR)` expansion); `env` cannot override class or boxe trust variables.
-- Pass scripts to `exec` as arguments rather than piping via `-i` (Kata drops output after non-TTY stdin EOF).
+- Only `spec.paused` is mutable on a `Sandbox`; commands, args, and env are literal (no `$(VAR)` expansion); `env` cannot override class or boxe trust variables.
+- Snapshots (`SandboxSnapshot`) are node-local and invalidated if the `SandboxClass` is edited (`ClassChanged`).
 
-If a Sandbox enters phase `Failed`, inspect its `PodCreated` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="PodCreated")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#podcreated).
+If a Sandbox enters phase `Failed`, inspect its `PodCreated` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="PodCreated")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, `ClassChanged`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#podcreated).
 
-## Docker in the Guest
+## Docker and `kind` in the Guest
 
-Requires a `Privileged` class, an `emptyDir` `disk` (the base image loop-mounts an ext4 image at `/var/lib/docker` because overlayfs cannot sit on virtio-fs), ~2 GiB memory, and an image based on `images/sandbox-base` ([`examples/sandbox-classes/docker.yaml`](../../examples/sandbox-classes/docker.yaml)):
+Requires a `Privileged` class, an ext4 `disk` (e.g. `20Gi`), ~2–8 GiB memory, and an image containing `dockerd` (and `kind` if needed):
 
 ```shell
 boxectl sandbox create builder --class docker -n agents
 boxectl sandbox exec builder -n agents -- docker run --rm alpine echo hello
 ```
 
-Ensure every sandbox node's containerd Kata handler sets `privileged_without_host_devices = true` (default in `kata-deploy`; verify with `crictl info` on the node) so `Privileged` Guests cannot access host devices.
+Because Firecracker runs each Guest with its own Linux 6.1 kernel and ext4 block drives, `dockerd` and `kind` run natively without host devices or virtio-fs workarounds, and survive `SandboxSnapshot` restore and N-way fork.
 
 ## The trust bundle
 

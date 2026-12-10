@@ -38,7 +38,7 @@ spec:
 | `spec.env` | list | none | Add-only env vars (≤32 unique names; cannot override class or boxe trust vars). |
 | `spec.env[].name` | string | yes | 1–256 printable ASCII, no space or `=`. |
 | `spec.env[].value` | string | `""` | Literal value (≤8192 B; no `valueFrom`). |
-| `spec.resources` | object | class default | Requests == limits; Kata sizes the VM from them. |
+| `spec.resources` | object | class default | Requests == limits; `boxe-runner` sizes the Firecracker microVM vCPUs, RAM, and host cgroup v2 `MemoryMax` from them. |
 | `spec.resources.cpu` | quantity | class default | >0 and ≤ class max. Enforced via in-Guest cgroup only; see [residual risks](../security.md#residual-risks). |
 | `spec.resources.memory` | quantity | class default | >0 and ≤ class max. |
 | `spec.fromSnapshot` | string | none | Ready `SandboxSnapshot` name in the same namespace (template resume or live N-way fork). Cannot be combined with `image`, `command`, `args`, or `env`. |

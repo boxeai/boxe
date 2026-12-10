@@ -12,7 +12,7 @@ Open work only. Remove an item in the same commit that finishes it; the rest of 
 
 ### Operations, hardening, and testing
 
-- **Firecracker e2e suite port & `make gate-full`:** Port remaining legacy Kata `kind: Pod` e2e fixtures under `test/e2e/` to Firecracker `Sandbox` CRs (and add `boxectl sandbox snapshot` / `create --from-snapshot` / `pause` / `resume` CLI verbs), then run `make gate-full GATE_TIMING=production` on `boxe-fc-dev`.
+- **Firecracker e2e suite port & `make gate-full`:** Port remaining legacy Kata `kind: Pod` e2e fixtures under `test/e2e/` to Firecracker `Sandbox` CRs, then run `make gate-full GATE_TIMING=production` on `boxe-fc-dev`.
 - **AWS `sub` check live red run:** Run the cross-namespace IAM role threat-matrix row with its AWS trust-policy mitigation removed.
 - **Known e2e flakes to resolve:** `TestCARotation` intermittent failure on amd64; `TestCredentialURIs` intermittent `503` in full runs.
 - **Older policy CRD downgrade:** Nothing prevents applying an older, pruning CRD after release; decide whether `x-kubernetes-preserve-unknown-fields` stays once v1alpha1 freezes.

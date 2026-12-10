@@ -1,7 +1,7 @@
 ---
 title: Developer guide
 weight: 1
-description: Repository layout, local kind/Kata environment, test layers, gates, and releases.
+description: Repository layout, Firecracker dev cluster environment, test layers, gates, and releases.
 ---
 
 # Developer guide
@@ -20,7 +20,7 @@ Read first:
 Run `make check` for automated checks (tests, architecture/vocabulary/script guardrails, linters, and generated-file drift). Remaining rules:
 
 - **Fail closed.** Any error, timeout, or unknown state in an enforcement path denies.
-- **Prove security claims from inside a Guest.** Confinement and credential properties require positive and negative e2e tests in a Kata pod on kind.
+- **Prove security claims from inside a Guest.** Confinement and credential properties require positive and negative e2e tests in a Firecracker Guest on `boxe-fc-dev` (or CI).
 - **Real credentials never enter the Guest or logs.** Log Credential URIs, never values.
 - **The architecture wins.** Stop and discuss design flaws before working around them.
 - **Keep docs lean and current.** Update affected docs and [roadmap.md](roadmap.md) in the same commit; one source of truth per fact, and only lasting architectural choices in [design-decisions.md](design-decisions.md).
@@ -30,41 +30,49 @@ Run `make check` for automated checks (tests, architecture/vocabulary/script gua
 One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 
 ```
-api/v1alpha1/          CRDs: Sandbox, SandboxClass, EgressPolicy
+api/v1alpha1/          CRDs: Sandbox, SandboxClass, SandboxSnapshot, EgressPolicy
 api/proto/             gRPC APIs (buf; generated code committed)
-cmd/boxe/              Single multi-command server binary (`ca-publish`, `certminter`,
-                       `controller`, `credprovider-aws`, `credprovider-k8s`,
-                       `extproc`, `forwarder`, `identity`, `version`)
+cmd/boxe/              Single multi-command server binary (`anchor`, `ca-publish`,
+                       `certminter`, `controller`, `credprovider-aws`,
+                       `credprovider-k8s`, `extproc`, `forwarder`, `guest-agent`,
+                       `guest-exec`, `identity`, `runner`, `version`)
 cmd/boxectl/           Workstation and CI CLI binary
-internal/<package>/    Core packages; pure decision logic kept free of I/O
+internal/<package>/    Core packages (`runner/`, `egress/`, `policy/`, `sandbox*`, ...);
+                       pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)
-deploy/                kind/, kata/, monitoring/
-hack/                  Cluster, registry, release, fuzz, and mutation scripts
-test/e2e/              End-to-end suites in Kata pods on kind (build tag: e2e)
-images/sandbox-base/   Guest base image
+deploy/                kind/, monitoring/
+hack/                  Cluster (`fc-dev/`), registry, release, fuzz, and mutation scripts
+test/e2e/              End-to-end suites in Firecracker Guests (build tag: e2e)
+images/guest-base/     Firecracker Guest base rootfs and kernel build scripts
+images/sandbox-base/   Default workload image
 site/, tools/          Hugo docs site and stub generator
 docs/, examples/       User/dev docs and tested policy examples
 ```
 
 Forked code keeps its licence header and is listed in [`NOTICE`](../../NOTICE).
 
-## Local environment
+## Dev cluster (`boxe-fc-dev`)
 
-boxe develops on kind inside a Lima VM (Kata requires `/dev/kvm`, which Docker Desktop lacks). On Apple Silicon, nested virtualisation is used.
+Firecracker microVMs with `/dev/kvm`, XFS `reflink=1`, and two-node node-authorizer testing run on the two-node `kubeadm` cluster `boxe-fc-dev` (`boxe-fc-1` + `boxe-fc-2`, `KUBECONFIG=~/.kube/boxe-fc-dev.config`, `--context boxe-fc-dev`).
 
 ```sh
-make cluster-up              # Lima VM, kind + Cilium, Kata, cert-manager, audit log
-eval "$(hack/env.sh)"        # sets DOCKER_HOST for the VM's Docker
-make deploy                  # or `make gate`, which builds, pushes, deploys, and runs e2e
-kubectl --context kind-boxe get nodes
+hack/fc-dev/proxmox-up.sh          # provision two x86_64 Proxmox VMs with KVM + XFS /var/lib/boxe
+hack/fc-dev/cluster-up.sh          # kubeadm + Cilium + cert-manager + Firecracker/jailer
+hack/fc-dev/stage-guest-artifacts.sh # build and stage Guest kernel + guest-base rootfs on nodes
+hack/fc-dev/image-load.sh          # build and load boxe/boxe:dev onto both nodes
+kubectl --context boxe-fc-dev get nodes
 ```
 
 Key environment facts:
-- Always pass `--context kind-boxe` to `kubectl`.
-- Leave Docker Desktop's default context and any unrelated `substrate` kind cluster alone.
-- Local Sandboxes use RuntimeClass `kata-qemu` (arm64); every Sandbox must set a memory limit.
-- On Linux with `/dev/kvm`, set `BOXE_DOCKER=host` to use the host Docker daemon instead of Lima (never on macOS).
-- Nested Docker inside a Guest loop-mounts an ext4 image from `emptyDir` because overlayfs cannot sit on virtio-fs.
+- Always pass `--context boxe-fc-dev` (with `KUBECONFIG=~/.kube/boxe-fc-dev.config`) to `kubectl`.
+- Leave Docker Desktop's default context, local Lima `boxe`/`boxe2`, and unrelated clusters alone.
+- Sandboxes run on `x86_64` sandbox nodes (`boxe.ai/sandbox-node=true`) with `/dev/kvm`, XFS `reflink=1`, and host cgroup v2 `MemoryMax` enforcement; every Sandbox must set a memory limit.
+- Nested Docker and `kind` run natively inside the Guest's ext4 drives with overlayfs — no loop-mount workaround needed.
+
+### Verification scripts on `boxe-fc-dev`
+
+- `hack/fc-dev/slice2-gate1.sh`: proves two-node cross-node impersonation (`HTTP 403 node_mismatch`), same-node `200 OK`, positive/negative Guest egress, and zero Guest secrets.
+- `hack/fc-dev/slice34-e2e.sh`: proves `SandboxSnapshot`, 3-way concurrent fork with distinct `boot_id`/`machine-id`/`urandom`, `ClassChanged` refusal, `spec.paused` pause/resume, and snapshot GC.
 
 ### Images and the local registry
 
@@ -119,7 +127,7 @@ Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make cha
 1. **Deploy (`make gate-deploy`):** GCs the VM registry, builds/pushes all images, cleans leftover `boxe-e2e-` namespaces, publishes public roots, Helm-upgrades `boxe` (replacing `boxe-install` if its trust domain differs), installs the e2e upstream CA, and restarts components.
 2. **Suite selection (`hack/e2e-select.sh`):**
    - `make gate` runs the smoke suites plus suites mapped to changed paths in `test/e2e/select.conf` (every suite if a changed path is unmapped; nothing and no deploy if only docs changed). `GATE_RUN=<regexp>` overrides selection.
-   - `make gate-full` runs every suite: **Disruptive** suites sequentially first, then **Isolated** suites in parallel (`E2E_PARALLEL=4`, bounded by the 10 GiB Kata huge-page pool in `test/e2e/parallel_test.go`).
+   - `make gate-full` runs every suite: **Disruptive** suites sequentially first, then **Isolated** suites in parallel (`E2E_PARALLEL=4`).
 3. **Timings:** Local kind uses shortened fail-closed timings (`deploy/kind/boxe-values.yaml`: 10 s stale-after) for fast iteration. `GATE_TIMING=production` applies production defaults (`deploy/kind/timing-production.yaml`: 30 s).
 
 Key e2e environment switches: `BOXE_E2E_KEEP=1` (keep namespaces), `BOXE_E2E_REBOOT=1` (node reboot test), `BOXE_E2E_ROTATION=1` (extra CA rotation), `BOXE_TM_DISABLE=kata|token` (red runs), `BOXE_E2E_KATA_POOL_MIB=<n>`. Audit suites need `hack/audit-up.sh` (included in `make cluster-up`).

@@ -2,48 +2,42 @@
 title: Quickstart
 weight: 2
 estimated_time: 30 minutes
-description: Bring up boxe on a local kind cluster, create a Sandbox, test allowed and denied egress, and run a model-API agent with injected credentials.
+description: Bring up boxe on a cluster with Firecracker sandbox nodes, create a Sandbox, test allowed and denied egress, and run a model-API agent with injected credentials.
 ---
 
 # Quickstart
 
-Bring up boxe on a local kind cluster inside a Lima VM, launch a Sandbox, verify allowed vs. denied egress from inside the Guest, and in [part 2](#part-2-your-first-agent) call Anthropic's API with a key that never enters the VM. Run all commands from the repository root.
+Bring up boxe on a cluster with Firecracker sandbox nodes, launch a Sandbox, verify allowed vs. denied egress from inside the Guest, and in [part 2](#part-2-your-first-agent) call Anthropic's API with a key that never enters the VM. Run all commands from the repository root.
 
 ## Before you start
 
-- macOS on Apple silicon (Kata uses `/dev/kvm` inside a Lima VM with `kata-qemu`), ~6 CPUs, 18 GiB RAM, 100 GiB disk (`BOXE_LIMA_CPUS`, `BOXE_LIMA_MEMORY`, `BOXE_LIMA_DISK`).
-- [Lima](https://lima-vm.io/), [kind](https://kind.sigs.k8s.io/), `kubectl`, Docker CLI, and Go.
+- A Kubernetes 1.37+ cluster with at least one `x86_64` sandbox node (`/dev/kvm`, XFS `reflink=1` at `/var/lib/boxe`, Firecracker + jailer, and Guest artifacts staged; see [Install](install.md) or [`hack/fc-dev/`](../hack/fc-dev/) for the reference two-node `boxe-fc-dev` cluster).
+- `kubectl`, Helm 4, and Go (or a prebuilt `boxectl` binary).
+
+Set your cluster context (for example `export BOXE_CONTEXT=boxe-fc-dev`):
+
+```shell
+export BOXE_CONTEXT=boxe-fc-dev
+kubectl --context "$BOXE_CONTEXT" get nodes
+```
 
 ## Part 1: your first Sandbox
 
-### 1. Create the cluster
+### 1. Install boxe
+
+Publish Mozilla's public CA roots and install boxe (see [Install](install.md) for Helm options and release charts):
 
 ```shell
-make cluster-up
-eval "$(hack/env.sh)"
-```
-
-`make cluster-up` starts the Lima VM `boxe`, creates kind cluster `boxe` with Cilium, and installs Kata, cert-manager, and API audit logging (idempotent). `hack/env.sh` points `DOCKER_HOST` at the VM. Always pass `--context kind-boxe`:
-
-```shell
-kubectl --context kind-boxe get nodes
-```
-
-### 2. Install boxe
-
-```shell
-make images              # build and push the boxe server image to the VM's registry
-make sandbox-base-image  # build and push the Guest base image
-hack/public-roots.sh     # publish Mozilla public CA roots for Guests
-make deploy              # install CRDs and the boxe Helm chart
+BOXE_CONTEXT="$BOXE_CONTEXT" hack/public-roots.sh
+helm upgrade --install boxe deploy/charts/boxe \
+  --kube-context "$BOXE_CONTEXT" --namespace boxe-system --create-namespace --server-side=true
 ```
 
 Wait for rollouts and build `boxectl`:
 
 ```shell
-for d in deploy/boxe-identity deploy/boxe-controller \
-         deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
-  kubectl --context kind-boxe -n boxe-system rollout status $d --timeout=300s
+for d in deploy/boxe-controller deploy/boxe-egress deploy/boxe-credprovider-k8s daemonset/boxe-runner; do
+  kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout status $d --timeout=300s
 done
 go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
 ```
@@ -93,14 +87,14 @@ boxectl test examples/quickstart/egress-policy.tests.yaml
 Apply [`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) (sandbox namespace `quickstart` labelled `boxe.ai/enabled: "true"`, `SandboxClass` `quickstart`, and the RBAC `use` grant) and the policy:
 
 ```shell
-kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
-kubectl --context kind-boxe get sandboxclasses.boxe.ai quickstart
+kubectl --context "$BOXE_CONTEXT" apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
+kubectl --context "$BOXE_CONTEXT" get sandboxclasses.boxe.ai quickstart
 ```
 
 Create the Sandbox (first start pulls the image and boots a VM; [`examples/quickstart/sandbox.yaml`](../examples/quickstart/sandbox.yaml) is the YAML equivalent):
 
 ```shell
-boxectl sandbox create demo --class quickstart -n quickstart --context kind-boxe -- sleep infinity
+boxectl sandbox create demo --class quickstart -n quickstart --context "$BOXE_CONTEXT" -- sleep infinity
 ```
 
 ### 5. One allowed request, one denied
@@ -108,7 +102,7 @@ boxectl sandbox create demo --class quickstart -n quickstart --context kind-boxe
 Allowed (`GET` matches the route; `curl` trusts the gateway's MITM CA automatically via the Guest trust bundle):
 
 ```shell
-boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
+boxectl sandbox exec demo -n quickstart --context "$BOXE_CONTEXT" -- \
   curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
 ```
 
@@ -119,7 +113,7 @@ boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
 Denied by route (`POST` is not allowed):
 
 ```shell
-boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
+boxectl sandbox exec demo -n quickstart --context "$BOXE_CONTEXT" -- \
   curl -sS -X POST -o /dev/null -w '%{http_code} %header{boxe-deny-reason}\n' https://example.com/
 ```
 
@@ -130,7 +124,7 @@ boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
 Uncovered host (blocked at DNS with `NXDOMAIN`):
 
 ```shell
-boxectl sandbox exec demo -n quickstart --context kind-boxe -- curl -sS -m 10 https://www.google.com/
+boxectl sandbox exec demo -n quickstart --context "$BOXE_CONTEXT" -- curl -sS -m 10 https://www.google.com/
 ```
 
 ```text
@@ -142,7 +136,7 @@ curl: (6) Could not resolve host: www.google.com
 Read across all `boxe-egress` replicas (use `-o json` for raw NDJSON or `-f` to follow live):
 
 ```shell
-boxectl events --context kind-boxe -n quickstart --sandbox demo --decision deny --since 10m
+boxectl events --context "$BOXE_CONTEXT" -n quickstart --sandbox demo --decision deny --since 10m
 ```
 
 The event records `"stage":"request"`, `"decision":"deny"`, `"reason":"route_not_matched"`, SPIFFE ID, policy/rule, method, and path (see [Decision events](reference/decision-events.md)). DNS denials appear in the same `boxe-egress` `extproc` logs under `"stage":"dns"`.
@@ -150,8 +144,8 @@ The event records `"stage":"request"`, `"decision":"deny"`, `"reason":"route_not
 ### 7. Clean up
 
 ```shell
-boxectl sandbox delete demo -n quickstart --context kind-boxe
-kubectl --context kind-boxe delete -f examples/quickstart/egress-policy.yaml -f examples/quickstart/namespace.yaml
+boxectl sandbox delete demo -n quickstart --context "$BOXE_CONTEXT"
+kubectl --context "$BOXE_CONTEXT" delete -f examples/quickstart/egress-policy.yaml -f examples/quickstart/namespace.yaml
 ```
 
 Keep the cluster for part 2. Tear down later with:
@@ -170,7 +164,7 @@ Run a harness calling Anthropic's Messages API where the Guest holds only a Plac
 Create namespace `research`, namespace RBAC, and `SandboxClass` `model-agent` (sets `ANTHROPIC_API_KEY=placeholder-not-a-key`):
 
 ```shell
-kubectl --context kind-boxe apply -f examples/model-agent/namespace.yaml -f examples/model-agent/class.yaml
+kubectl --context "$BOXE_CONTEXT" apply -f examples/model-agent/namespace.yaml -f examples/model-agent/class.yaml
 ```
 
 ### 2. The key and the grant
@@ -179,9 +173,9 @@ Create Secret `research/anthropic` and the `k8s` provider namespace policy grant
 
 ```shell
 sed "s/REPLACE-ME-with-your-anthropic-api-key/$ANTHROPIC_API_KEY/" examples/model-agent/credential.yaml \
-  | kubectl --context kind-boxe apply -f -
-kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s
-kubectl --context kind-boxe -n boxe-system rollout status deployment/boxe-credprovider-k8s --timeout=300s
+  | kubectl --context "$BOXE_CONTEXT" apply -f -
+kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout restart deployment/boxe-credprovider-k8s
+kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout status deployment/boxe-credprovider-k8s --timeout=300s
 ```
 
 ### 3. The policy
@@ -191,15 +185,15 @@ Test, lint, and apply [`examples/model-agent/egress-policy.yaml`](../examples/mo
 ```shell
 boxectl test examples/model-agent/egress-policy.tests.yaml
 boxectl lint --fail-on warning -f examples/model-agent/egress-policy.yaml
-kubectl --context kind-boxe apply -f examples/model-agent/egress-policy.yaml
-kubectl --context kind-boxe -n research get egresspolicy model-agent
+kubectl --context "$BOXE_CONTEXT" apply -f examples/model-agent/egress-policy.yaml
+kubectl --context "$BOXE_CONTEXT" -n research get egresspolicy model-agent
 ```
 
 ### 4. Create the Sandbox and look inside
 
 ```shell
-boxectl sandbox create agent-1 --class model-agent -n research --context kind-boxe
-boxectl sandbox shell agent-1 -n research --context kind-boxe
+boxectl sandbox create agent-1 --class model-agent -n research --context "$BOXE_CONTEXT"
+boxectl sandbox shell agent-1 -n research --context "$BOXE_CONTEXT"
 ```
 
 Inside the Guest shell:
@@ -217,12 +211,12 @@ exit
 
 ### 5. Run the harness
 
-Copy [`harness.py`](../examples/model-agent/harness.py) as an argument (avoid piping via `exec -i`: Kata exec with non-TTY stdin drops output after EOF) and run it:
+Copy [`harness.py`](../examples/model-agent/harness.py) into the Guest and run it:
 
 ```shell
-boxectl sandbox exec agent-1 -n research --context kind-boxe -- \
+boxectl sandbox exec agent-1 -n research --context "$BOXE_CONTEXT" -- \
   sh -c 'printf "%s" "$1" > /tmp/harness.py' - "$(cat examples/model-agent/harness.py)"
-boxectl sandbox exec agent-1 -n research --context kind-boxe -- \
+boxectl sandbox exec agent-1 -n research --context "$BOXE_CONTEXT" -- \
   python3 /tmp/harness.py "Say hello in five words."
 ```
 
@@ -231,17 +225,17 @@ boxectl sandbox exec agent-1 -n research --context kind-boxe -- \
 Inspect the decision event — it logs the Credential URI and `"injected":true`, never the secret value:
 
 ```shell
-boxectl events --context kind-boxe -n research --sandbox agent-1 --decision allow --since 10m -o json
+boxectl events --context "$BOXE_CONTEXT" -n research --sandbox agent-1 --decision allow --since 10m -o json
 ```
 
 ### 7. Clean up
 
 ```shell
-boxectl sandbox delete agent-1 -n research --context kind-boxe
-kubectl --context kind-boxe delete -f examples/model-agent/egress-policy.yaml -f examples/model-agent/class.yaml
-kubectl --context kind-boxe delete -f examples/model-agent/namespace.yaml   # the namespace, with the Secret
-kubectl --context kind-boxe -n boxe-system delete configmap boxe-credprovider-k8s-namespace-policy
-kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s
+boxectl sandbox delete agent-1 -n research --context "$BOXE_CONTEXT"
+kubectl --context "$BOXE_CONTEXT" delete -f examples/model-agent/egress-policy.yaml -f examples/model-agent/class.yaml
+kubectl --context "$BOXE_CONTEXT" delete -f examples/model-agent/namespace.yaml   # the namespace, with the Secret
+kubectl --context "$BOXE_CONTEXT" -n boxe-system delete configmap boxe-credprovider-k8s-namespace-policy
+kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout restart deployment/boxe-credprovider-k8s
 ```
 
 ## Where next
