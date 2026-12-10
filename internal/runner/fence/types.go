@@ -37,11 +37,7 @@ func NetNSName(vmID string) (string, error) {
 			return "", fmt.Errorf("invalid vmID %q: disallowed character %q", vmID, r)
 		}
 	}
-	short := vmID
-	if len(short) > 16 {
-		short = short[:16]
-	}
-	return "bx-" + short, nil
+	return "bx-" + vmID, nil
 }
 
 // NetNSPath returns the full path under /var/run/netns for vmID.

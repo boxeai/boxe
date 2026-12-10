@@ -224,9 +224,9 @@ spec:
                 == has(oldSelf.env) && has(self.resources) == has(oldSelf.resources)
                 && has(self.fromSnapshot) == has(oldSelf.fromSnapshot)
             - message: fromSnapshot cannot be combined with image, command, args,
-                or env
+                env, or resources
               rule: '!has(self.fromSnapshot) || (!has(self.image) && !has(self.command)
-                && !has(self.args) && !has(self.env))'
+                && !has(self.args) && !has(self.env) && !has(self.resources))'
           status:
             description: |-
               SandboxStatus is what boxe-controller last observed. It reports; it never

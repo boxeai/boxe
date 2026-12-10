@@ -189,6 +189,11 @@ func (m *Manager) UnitStatus(ctx context.Context, id string) (VMUnitStatus, erro
 	return st, nil
 }
 
+// IsUnitNotFound reports whether err indicates a systemd unit does not exist.
+func IsUnitNotFound(err error) bool {
+	return isUnitNotFound(err)
+}
+
 func isUnitNotFound(err error) bool {
 	if err == nil {
 		return false

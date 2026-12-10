@@ -46,15 +46,24 @@ func Setup(vmID string, uid, gid uint32) (Info, error) {
 	errCh := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
+		restored := true
+		defer func() {
+			// Only return the OS thread to the Go scheduler if we restored the
+			// original netns; otherwise let the runtime terminate the tainted thread.
+			if restored {
+				runtime.UnlockOSThread()
+			}
+		}()
 
-		origFD, oerr := unix.Open("/proc/self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		origFD, oerr := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if oerr != nil {
 			errCh <- fmt.Errorf("open original netns: %w", oerr)
 			return
 		}
 		defer func() {
-			_ = unix.Setns(origFD, unix.CLONE_NEWNET)
+			if err := unix.Setns(origFD, unix.CLONE_NEWNET); err != nil {
+				restored = false
+			}
 			_ = unix.Close(origFD)
 		}()
 
@@ -102,19 +111,26 @@ func Cleanup(vmID string) error {
 }
 
 func configureCurrentNetNS(uid, gid uint32) (string, error) {
-	// Disable forwarding and IPv6 inside the VM's netns.
-	for path, val := range map[string]string{
-		"/proc/sys/net/ipv4/ip_forward":                "0",
-		"/proc/sys/net/ipv6/conf/all/disable_ipv6":     "1",
-		"/proc/sys/net/ipv6/conf/default/disable_ipv6": "1",
+	// Disable forwarding and IPv6 inside the VM's netns (fail closed on errors;
+	// tolerate ENOENT only for IPv6 sysctls on IPv6-disabled kernels).
+	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("0"), 0o644); err != nil {
+		return "", fmt.Errorf("disable ipv4 ip_forward: %w", err)
+	}
+	for _, path := range []string{
+		"/proc/sys/net/ipv6/conf/all/disable_ipv6",
+		"/proc/sys/net/ipv6/conf/default/disable_ipv6",
 	} {
-		_ = os.WriteFile(path, []byte(val), 0o644)
+		if err := os.WriteFile(path, []byte("1"), 0o644); err != nil && !os.IsNotExist(err) {
+			return "", fmt.Errorf("disable ipv6 (%s): %w", path, err)
+		}
 	}
 
-	if lo, err := netlink.LinkByName("lo"); err == nil {
-		if err := netlink.LinkSetUp(lo); err != nil {
-			return "", fmt.Errorf("bring up lo: %w", err)
-		}
+	lo, err := netlink.LinkByName("lo")
+	if err != nil {
+		return "", fmt.Errorf("lookup lo: %w", err)
+	}
+	if err := netlink.LinkSetUp(lo); err != nil {
+		return "", fmt.Errorf("bring up lo: %w", err)
 	}
 
 	tap := &netlink.Tuntap{
@@ -252,37 +268,9 @@ func installNFTFence(guestMAC net.HardwareAddr) error {
 		},
 	})
 
-	// 4. Allow ARP (ethertype 0x0806) only for (10.200.0.2 -> 10.200.0.1).
-	// ARP header: spa at net offset 14 (4B), tpa at net offset 24 (4B).
-	c.AddRule(&nftables.Rule{
-		Table: tbl, Chain: inChain,
-		Exprs: []expr.Any{
-			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: tapBytes},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseLLHeader, Offset: 12, Len: 2},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.BigEndian.PutUint16(unix.ETH_P_ARP)},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 14, Len: 4},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: guestIP4},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 24, Len: 4},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: gwIP4},
-			&expr.Verdict{Kind: expr.VerdictAccept},
-		},
-	})
-
-	// 5. Drop all other ARP.
-	c.AddRule(&nftables.Rule{
-		Table: tbl, Chain: inChain,
-		Exprs: []expr.Any{
-			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: tapBytes},
-			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseLLHeader, Offset: 12, Len: 2},
-			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.BigEndian.PutUint16(unix.ETH_P_ARP)},
-			&expr.Counter{},
-			&expr.Verdict{Kind: expr.VerdictDrop},
-		},
-	})
-
-	// 6. Allow IPv4 TCP/UDP strictly from GuestIP -> GatewayIP on allowed ports.
+	// 4. Allow IPv4 TCP/UDP strictly from GuestIP -> GatewayIP on allowed ports.
+	// Note: TCP DNS is tunneled by boxe-forwarder over HTTP/2 :8443; Terminator
+	// serves only TCP :8443 and UDP :53.
 	allowL4 := func(proto byte, port uint16) {
 		c.AddRule(&nftables.Rule{
 			Table: tbl, Chain: inChain,
@@ -305,11 +293,46 @@ func installNFTFence(guestMAC net.HardwareAddr) error {
 	}
 	allowL4(unix.IPPROTO_TCP, GatewayPort)
 	allowL4(unix.IPPROTO_UDP, DNSPort)
-	allowL4(unix.IPPROTO_TCP, DNSPort)
 
-	// 7. Default counter drop.
+	// 5. Default counter drop in inet input.
 	c.AddRule(&nftables.Rule{
 		Table: tbl, Chain: inChain,
+		Exprs: []expr.Any{&expr.Counter{}, &expr.Verdict{Kind: expr.VerdictDrop}},
+	})
+
+	// 6. Dedicated ARP table (inet never hooks NFPROTO_ARP in Linux netfilter).
+	// Default-drop all ARP except (spa=10.200.0.2, tpa=10.200.0.1) on tap0 with
+	// matching GuestMAC sender hardware address.
+	arpTbl := c.AddTable(&nftables.Table{
+		Family: nftables.TableFamilyARP,
+		Name:   "boxe_fence_arp",
+	})
+	arpIn := c.AddChain(&nftables.Chain{
+		Name:     "input",
+		Table:    arpTbl,
+		Type:     nftables.ChainTypeFilter,
+		Hooknum:  nftables.ChainHookInput,
+		Priority: nftables.ChainPriorityFilter,
+		Policy:   &dropPolicy,
+	})
+	// ARP Ethernet/IPv4 payload offsets from NetworkHeader:
+	// sha: offset 8 (6B), spa: offset 14 (4B), tpa: offset 24 (4B).
+	c.AddRule(&nftables.Rule{
+		Table: arpTbl, Chain: arpIn,
+		Exprs: []expr.Any{
+			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: tapBytes},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 8, Len: 6},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte(guestMAC)},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 14, Len: 4},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: guestIP4},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 24, Len: 4},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: gwIP4},
+			&expr.Verdict{Kind: expr.VerdictAccept},
+		},
+	})
+	c.AddRule(&nftables.Rule{
+		Table: arpTbl, Chain: arpIn,
 		Exprs: []expr.Any{&expr.Counter{}, &expr.Verdict{Kind: expr.VerdictDrop}},
 	})
 

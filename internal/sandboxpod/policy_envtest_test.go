@@ -42,6 +42,7 @@ var (
 	apiOnce sync.Once
 	apiEnv  *envtest.Environment
 	apiCS   *kubernetes.Clientset
+	ctrlCS  *kubernetes.Clientset
 	apiC    client.Client
 	apiErr  error
 )
@@ -83,6 +84,12 @@ func startAPIServer() error {
 	}
 	apiEnv = env
 	if apiCS, err = kubernetes.NewForConfig(cfg); err != nil {
+		return err
+	}
+	ctrlCfg := *cfg
+	ctrlCfg.Impersonate.UserName = "system:serviceaccount:boxe-system:boxe-controller"
+	ctrlCfg.Impersonate.Groups = []string{"system:masters"}
+	if ctrlCS, err = kubernetes.NewForConfig(&ctrlCfg); err != nil {
 		return err
 	}
 	if apiC, err = client.New(cfg, client.Options{}); err != nil {
@@ -214,6 +221,7 @@ func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 					AllowPrivilegeEscalation: ptr.To(false),
 					Privileged:               ptr.To(false),
 					ReadOnlyRootFilesystem:   ptr.To(true),
+					Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 				},
 				ReadinessProbe: &corev1.Probe{ProbeHandler: exec("true")},
 			}},
@@ -257,6 +265,7 @@ func sidecar(probe corev1.ProbeHandler) func(*corev1.Pod) {
 				AllowPrivilegeEscalation: ptr.To(false),
 				Privileged:               ptr.To(false),
 				ReadOnlyRootFilesystem:   ptr.To(true),
+				Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			},
 			ReadinessProbe: &corev1.Probe{ProbeHandler: probe},
 		})
@@ -557,7 +566,11 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			// volumes pass core Pod validation.
 			pod.Spec.ServiceAccountName, pod.Spec.PriorityClassName, pod.Spec.Priority = "default", "", nil
 			checked++
-			err := dryRun(ctx, pod)
+			cs := apiCS
+			if obj.Kind == "SandboxClass" {
+				cs = ctrlCS
+			}
+			_, err := cs.CoreV1().Pods(pod.Namespace).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 			switch want, ok := refused[f]; {
 			case ok && (err == nil || !strings.Contains(err.Error(), want)):
 				t.Errorf("%s: %s %s: %v, want refused with %q", f, obj.Kind, obj.Metadata.Name, err, want)
@@ -573,6 +586,19 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 		t.Errorf("rendered %d SandboxClasses; the examples ship at least two", classes)
 	}
 	t.Logf("checked %d pod templates in %d files", checked, len(files))
+}
+
+func TestVMSpecAnnotationGuard(t *testing.T) {
+	ctx := context.Background()
+	withSpec := sandboxPod(func(p *corev1.Pod) {
+		p.Annotations = map[string]string{"boxe.ai/vm-spec": `{"image":"alpine","security_level":"Privileged"}`}
+	})
+	if err := dryRun(ctx, withSpec); err == nil || !strings.Contains(err.Error(), "boxe-vm-spec-annotation") {
+		t.Fatalf("non-controller setting boxe.ai/vm-spec: got %v, want refused by boxe-vm-spec-annotation", err)
+	}
+	if _, err := ctrlCS.CoreV1().Pods(withSpec.Namespace).Create(ctx, withSpec, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+		t.Fatalf("boxe-controller setting boxe.ai/vm-spec refused: %v", err)
+	}
 }
 
 // claims is the policy's match condition, for picking the pods to check.

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -88,9 +89,13 @@ func WriteFrame(w io.Writer, f ExecFrame) error {
 	return err
 }
 
-// ReadFrame reads one newline-delimited JSON ExecFrame from br.
+// MaxFrameBytes caps a single newline-delimited JSON ExecFrame read from a
+// Guest or Anchor Pod stream to prevent unbounded heap growth / OOM.
+const MaxFrameBytes = 1 << 20 // 1 MiB
+
+// ReadFrame reads one bounded newline-delimited JSON ExecFrame from br.
 func ReadFrame(br *bufio.Reader) (ExecFrame, error) {
-	line, err := br.ReadBytes('\n')
+	line, err := ReadBoundedLine(br, MaxFrameBytes)
 	if err != nil {
 		return ExecFrame{}, err
 	}
@@ -99,6 +104,25 @@ func ReadFrame(br *bufio.Reader) (ExecFrame, error) {
 		return ExecFrame{}, fmt.Errorf("decode exec frame: %w", err)
 	}
 	return f, nil
+}
+
+// ReadBoundedLine reads bytes up to and including '\n' from br, failing closed
+// if more than maxBytes are read before '\n'.
+func ReadBoundedLine(br *bufio.Reader, maxBytes int) ([]byte, error) {
+	var out []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		out = append(out, frag...)
+		if len(out) > maxBytes {
+			return nil, fmt.Errorf("line exceeds %d bytes", maxBytes)
+		}
+		if err == nil {
+			return out, nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+	}
 }
 
 // DataFrame builds a stdin/stdout/stderr ExecFrame carrying raw bytes.

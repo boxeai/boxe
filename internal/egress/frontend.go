@@ -45,7 +45,7 @@ const (
 // DoS and concurrency limits on :8443: per source IP before authentication,
 // per pod UID after it.
 const (
-	maxConnsPerIP        = 256
+	maxConnsPerIP        = 4096
 	maxConnsPerPod       = 8
 	maxStreamsPerPod     = 100
 	requestsPerSecPod    = 200.0
@@ -54,13 +54,14 @@ const (
 	dnsRequestsBurstPod  = 3000
 	handshakeTimeout     = 10 * time.Second
 	upstreamDialTimeout  = 5 * time.Second
+	connectRespTimeout   = 15 * time.Second
+	dnsBodyReadTimeout   = 5 * time.Second
 )
 
 // FrontendConfig configures boxe-extproc's :8443 front-end listener.
 type FrontendConfig struct {
 	// ServerTLS presents boxe-egress's component certificate (TLS 1.3 + ALPN h2,
-	// no client certificate required because Sandboxes authenticate via bearer
-	// tokens).
+	// requiring client certificates from boxe-runner).
 	ServerTLS *tls.Config
 	// EnvoyAddr is loopback Envoy's egress listener (default 127.0.0.1:8444).
 	EnvoyAddr string
@@ -209,6 +210,10 @@ func (f *Frontend) handleDNS(w http.ResponseWriter, r *http.Request) {
 	if transport != "tcp" {
 		transport = "udp"
 	}
+	if f.cfg.DNS == nil {
+		writeDeny(w, http.StatusServiceUnavailable, ReasonPolicyUnknown)
+		return
+	}
 	podUID := string(as.Binding.PodUID)
 	if !f.limiter.allowDNSRate(podUID) {
 		f.cfg.DNS.RecordRateLimited(as.Binding, transport)
@@ -223,11 +228,10 @@ func (f *Frontend) handleDNS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseConn()
 
-	if f.cfg.DNS == nil {
-		writeDeny(w, http.StatusServiceUnavailable, ReasonPolicyUnknown)
-		return
-	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(dnsBodyReadTimeout))
 	raw, err := io.ReadAll(io.LimitReader(r.Body, dnsrelay.MaxQuerySize+2))
+	_ = rc.SetReadDeadline(time.Time{})
 	if err != nil {
 		writeDeny(w, http.StatusBadRequest, ReasonRequestMalformed)
 		return
@@ -336,7 +340,11 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		ProtoMajor:    2,
 	}).WithContext(streamCtx)
 
+	// Bound the CONNECT handshake wait against loopback Envoy without applying
+	// a lifetime deadline to the established tunnel.
+	rtTimer := time.AfterFunc(connectRespTimeout, streamCancel)
 	upResp, err := cc.RoundTrip(upReq)
+	rtTimer.Stop()
 	if err != nil {
 		_ = pw.CloseWithError(err)
 		sbx := acc.Sandbox
@@ -379,7 +387,12 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upResp.Body.Close()
 		_ = r.Body.Close()
 	})
-	defer stopClose()
+	defer func() {
+		// Cancel before stopping the AfterFunc so r.Body/pw are always closed
+		// and upDone drains cleanly even on normal upstream EOF.
+		streamCancel()
+		stopClose()
+	}()
 
 	// Downstream -> Envoy.
 	upDone := make(chan struct{})
@@ -422,10 +435,11 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	// Envoy closed its downstream side cleanly (e.g. HTTP 403 Connection: close
-	// or boxe_blackhole immediate close). Close pw and return immediately so
-	// HTTP/2 sends END_STREAM without deadlocking on clients waiting for EOF
-	// before half-closing their write side.
+	// or boxe_blackhole immediate close). Close pw and r.Body so upDone exits
+	// cleanly before net/http tears down the stream.
 	_ = pw.Close()
+	_ = r.Body.Close()
+	<-upDone
 }
 
 func (f *Frontend) dialEnvoy(ctx context.Context) (*http.ClientConn, error) {

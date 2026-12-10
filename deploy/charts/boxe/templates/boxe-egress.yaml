@@ -94,7 +94,15 @@ kind: NetworkPolicy
 metadata: {name: boxe-egress, namespace: boxe-system}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
-  policyTypes: [Egress]
+  policyTypes: [Ingress, Egress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {app.kubernetes.io/name: boxe-runner}}
+    ports:
+    - {protocol: TCP, port: 8443}
+  - ports:
+    - {protocol: TCP, port: 9091}
+    - {protocol: TCP, port: 15021}
   egress:
   - to:
     - namespaceSelector: {}

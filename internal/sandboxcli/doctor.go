@@ -21,7 +21,6 @@ import (
 	"github.com/boxeai/boxe/internal/credentialuri"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
@@ -159,15 +158,10 @@ func runDoctor(args []string, env Env) (healthy bool, err error) {
 // namespace's. It only reads.
 func diagnose(ctx context.Context, c *Clients, ns string) Diagnosis {
 	settings, cfg := checkInstallSettings(ctx, c)
-	var runtimeClasses []string
-	if cfg != nil {
-		runtimeClasses = cfg.RuntimeClasses()
-	}
 	d := Diagnosis{Namespace: ns, OK: true, Checks: []Check{
 		checkAPI(ctx, c),
 		settings,
 		checkComponents(ctx, c, cfg),
-		checkRuntimeClasses(ctx, c, runtimeClasses),
 		checkSandboxNodes(ctx, c),
 		checkTrustBundles(ctx, c),
 		checkNamespace(ctx, c, ns),
@@ -196,7 +190,7 @@ func checkAPI(ctx context.Context, c *Clients) Check {
 		return unreadable(name, "discover the resources of "+gv, err)
 	}
 	var missing []string
-	for _, r := range []string{BoxeSandboxGVR.Resource, ClassGVR.Resource, egressGVR.Resource} {
+	for _, r := range []string{BoxeSandboxGVR.Resource, ClassGVR.Resource, BoxeSnapshotGVR.Resource, egressGVR.Resource} {
 		if !slices.ContainsFunc(l.APIResources, func(a metav1.APIResource) bool { return a.Name == r }) {
 			missing = append(missing, r+"."+v1alpha1.GroupVersion.Group)
 		}
@@ -204,7 +198,7 @@ func checkAPI(ctx context.Context, c *Clients) Check {
 	if len(missing) > 0 {
 		return failed(name, "the API server does not serve "+strings.Join(missing, ", "), fix)
 	}
-	return passed(name, "sandboxes, sandboxclasses and egresspolicies are served at "+gv)
+	return passed(name, "sandboxes, sandboxclasses, sandboxsnapshots and egresspolicies are served at "+gv)
 }
 
 // checkInstallSettings reads boxe-system/boxe-install as the components do,
@@ -277,44 +271,31 @@ func checkComponents(ctx context.Context, c *Clients, cfg *installsettings.Setti
 			short = append(short, fmt.Sprintf("%s has %d of %d replicas available", name, available, desired))
 		}
 	}
+	// Also verify the boxe-runner DaemonSet on sandbox nodes.
+	ds, dsErr := c.Kube.AppsV1().DaemonSets(installsettings.Namespace).Get(ctx, "boxe-runner", metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(dsErr):
+		missing = append(missing, "daemonset/boxe-runner")
+	case dsErr != nil:
+		return unreadable(name, "get daemonsets.apps/boxe-runner in "+installsettings.Namespace, dsErr)
+	default:
+		if ds.Status.DesiredNumberScheduled == 0 || ds.Status.NumberAvailable < ds.Status.DesiredNumberScheduled {
+			short = append(short, fmt.Sprintf("daemonset/boxe-runner has %d of %d pods available", ds.Status.NumberAvailable, ds.Status.DesiredNumberScheduled))
+		}
+	}
 	if len(missing)+len(short) == 0 {
-		return passed(name, fmt.Sprintf("%d of %d Deployments available", len(want), len(want)))
+		return passed(name, fmt.Sprintf("%d of %d Deployments + boxe-runner DaemonSet available", len(want), len(want)))
 	}
 	var problems []string
 	if len(missing) > 0 {
 		problems = append(problems, strings.Join(missing, ", ")+" not installed")
 	}
 	problems = append(problems, short...)
-	finding := fmt.Sprintf("%d of %d Deployments available: %s", len(want)-len(missing)-len(short), len(want), strings.Join(problems, "; "))
+	finding := fmt.Sprintf("component health issues: %s", strings.Join(problems, "; "))
 	if len(missing) > 0 {
 		return failed(name, finding, "install or upgrade the release: helm upgrade --install boxe ... (docs/install.md)")
 	}
-	return failed(name, finding, fmt.Sprintf("read why its pods are not Ready: kubectl -n %s describe deployment,pods (docs/guides/operations.md)", installsettings.Namespace))
-}
-
-// checkRuntimeClasses looks for every RuntimeClass the install settings let
-// a Sandbox pod run under: a SandboxClass naming one that does not exist
-// makes pods no node can start.
-func checkRuntimeClasses(ctx context.Context, c *Clients, names []string) Check {
-	const name = "runtime-classes"
-	if len(names) == 0 {
-		return Check{Name: name, Status: CheckUnknown, Finding: "the install settings are not known, so neither are the RuntimeClasses to look for"}
-	}
-	var missing []string
-	for _, n := range names {
-		_, err := c.Kube.NodeV1().RuntimeClasses().Get(ctx, n, metav1.GetOptions{})
-		switch {
-		case apierrors.IsNotFound(err):
-			missing = append(missing, n)
-		case err != nil:
-			return unreadable(name, "get runtimeclasses.node.k8s.io "+n, err)
-		}
-	}
-	if len(missing) > 0 {
-		return failed(name, "RuntimeClass "+strings.Join(missing, ", ")+" named in sandboxRuntimeClasses does not exist",
-			"install Kata Containers with that RuntimeClass on the sandbox nodes, or name only existing ones in settings.sandboxRuntimeClasses (docs/install.md)")
-	}
-	return passed(name, "every RuntimeClass in sandboxRuntimeClasses exists: "+strings.Join(names, ", "))
+	return failed(name, finding, fmt.Sprintf("read why its pods are not Ready: kubectl -n %s describe deployment,daemonset,pods (docs/guides/operations.md)", installsettings.Namespace))
 }
 
 // checkSandboxNodes looks for a node Sandboxes can run on: labelled for
@@ -400,11 +381,7 @@ func checkTrustBundles(ctx context.Context, c *Clients) Check {
 	return passed(name, "component-identity, egress-mitm, guest-trust and public-roots bundles exist")
 }
 
-// checkNamespace reads the two labels that make ns a sandbox namespace. An
-// admin sets boxe.ai/enabled; boxe-controller writes the boxe-fence
-// NetworkPolicy and only then sets boxe.ai/fenced, without which admission
-// refuses every Sandbox pod there. boxe-controller keeps a fenced namespace
-// fenced after boxe.ai/enabled is removed, so that state only warns.
+// checkNamespace checks that ns exists and is opted into boxe (boxe.ai/enabled=true).
 func checkNamespace(ctx context.Context, c *Clients, ns string) Check {
 	const name = "namespace"
 	enable := fmt.Sprintf("a cluster admin opts it in: kubectl label namespace %s %s=true", ns, labelEnabled)
@@ -415,15 +392,8 @@ func checkNamespace(ctx context.Context, c *Clients, ns string) Check {
 	case err != nil:
 		return unreadable(name, "get namespaces "+ns, err)
 	}
-	enabled, fenced := n.Labels[labelEnabled] == "true", n.Labels[sandboxbinding.LabelFenced] == "true"
-	switch {
-	case enabled && fenced:
-		return passed(name, ns+" is enabled and fenced")
-	case fenced:
-		return warned(name, fmt.Sprintf("%s is fenced, but no longer labelled %s=true", ns, labelEnabled), enable)
-	case enabled:
-		return failed(name, fmt.Sprintf("%s is enabled but not fenced: admission refuses Sandbox pods until boxe-controller sets %s=true", ns, sandboxbinding.LabelFenced),
-			fmt.Sprintf("boxe-controller fences it within seconds, and never fences a system namespace: kubectl -n %s logs deployment/boxe-controller", installsettings.Namespace))
+	if n.Labels[labelEnabled] == "true" {
+		return passed(name, ns+" is enabled for Sandboxes")
 	}
 	return failed(name, ns+" is not a sandbox namespace: it is not labelled "+labelEnabled+"=true", enable)
 }

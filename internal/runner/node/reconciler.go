@@ -83,7 +83,12 @@ type Reconciler struct {
 
 	mu       sync.Mutex
 	vms      map[string]*managedVM // podUID -> managedVM
-	starting map[string]bool       // podUID currently starting
+	vmLocks  map[string]*sync.Mutex
+	starting map[string]bool // podUID currently starting
+
+	tokMu     sync.Mutex
+	tokVal    string
+	tokExpiry time.Time
 
 	snapMu   sync.Mutex
 	snapBusy map[string]bool // snapshotUID currently processing
@@ -139,9 +144,43 @@ func New(ctx context.Context, cfg Config) (*Reconciler, error) {
 		images:   imgStore,
 		informer: inf,
 		vms:      make(map[string]*managedVM),
+		vmLocks:  make(map[string]*sync.Mutex),
 		starting: make(map[string]bool),
 		snapBusy: make(map[string]bool),
 	}, nil
+}
+
+// lockVM serializes all lifecycle operations (launch, adopt, stop, pause/resume,
+// snapshot) for a single podUID.
+func (r *Reconciler) lockVM(podUID string) func() {
+	r.mu.Lock()
+	lk, ok := r.vmLocks[podUID]
+	if !ok {
+		lk = &sync.Mutex{}
+		r.vmLocks[podUID] = lk
+	}
+	r.mu.Unlock()
+	lk.Lock()
+	return lk.Unlock
+}
+
+func (r *Reconciler) readRunnerToken() (string, error) {
+	r.tokMu.Lock()
+	defer r.tokMu.Unlock()
+	if r.tokVal != "" && time.Now().Before(r.tokExpiry) {
+		return r.tokVal, nil
+	}
+	b, err := os.ReadFile(r.cfg.TokenPath)
+	if err != nil {
+		return "", err
+	}
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
+		return "", fmt.Errorf("empty runner token at %s", r.cfg.TokenPath)
+	}
+	r.tokVal = tok
+	r.tokExpiry = time.Now().Add(5 * time.Second)
+	return tok, nil
 }
 
 // Run starts the Pod informer, re-adopts surviving VMs, reaps orphans, and
@@ -163,7 +202,11 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		},
 		DeleteFunc: func(obj any) {
 			if p, ok := extractDeletedPod(obj); ok {
-				go r.stopVM(context.Background(), string(p.UID), "pod_deleted")
+				go func(uid string) {
+					stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					r.stopVM(stopCtx, uid, "pod_deleted")
+				}(string(p.UID))
 			}
 		},
 	})
@@ -282,6 +325,12 @@ func (r *Reconciler) syncHostUnits(ctx context.Context) {
 }
 
 func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMUnitStatus) {
+	unlock := r.lockVM(string(pod.UID))
+	defer unlock()
+	r.adoptVMLocked(ctx, pod, u)
+}
+
+func (r *Reconciler) adoptVMLocked(ctx context.Context, pod *corev1.Pod, u systemd.VMUnitStatus) {
 	podUID := string(pod.UID)
 	r.mu.Lock()
 	if _, ok := r.vms[podUID]; ok {
@@ -299,17 +348,25 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		return
 	}
 
-	br, err := r.startBridge(podUID, spec)
-	if err != nil {
-		r.cfg.Log.Warn("rebind guest.sock for adopted VM failed", "vm_id", podUID, "err", err)
-		return
-	}
-	nsPath, nsErr := fence.NetNSPath(podUID)
+	vmSpec, _ := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec])
+	isPaused := info.State == "Paused" || vmSpec.Paused
+
+	var br *bridge.Server
 	var term *terminator.Terminator
-	if nsErr == nil {
-		term, err = r.startTerminator(pod, nsPath)
+	if !isPaused {
+		br, err = r.startBridge(podUID, spec)
 		if err != nil {
-			r.cfg.Log.Warn("rebind egress terminator for adopted VM failed", "vm_id", podUID, "err", err)
+			r.cfg.Log.Warn("rebind guest.sock for adopted VM failed", "vm_id", podUID, "err", err)
+			return
+		}
+		nsPath, nsErr := fence.NetNSPath(podUID)
+		if nsErr == nil {
+			term, err = r.startTerminator(pod, nsPath)
+			if err != nil {
+				br.Close()
+				r.cfg.Log.Warn("rebind egress terminator for adopted VM failed; will retry", "vm_id", podUID, "err", err)
+				return
+			}
 		}
 	}
 
@@ -322,6 +379,7 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		spec:      spec,
 		br:        br,
 		term:      term,
+		paused:    isPaused,
 	}
 	r.mu.Unlock()
 
@@ -331,6 +389,7 @@ func (r *Reconciler) adoptVM(ctx context.Context, pod *corev1.Pod, u systemd.VMU
 		"pod", pod.Namespace+"/"+pod.Name,
 		"main_pid", u.MainPID,
 		"fc_state", info.State,
+		"paused", isPaused,
 	)
 }
 
@@ -339,8 +398,11 @@ func (r *Reconciler) reconcilePod(ctx context.Context, pod *corev1.Pod) {
 		return
 	}
 	podUID := string(pod.UID)
+	unlock := r.lockVM(podUID)
+	defer unlock()
+
 	if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
-		r.stopVM(ctx, podUID, "pod_terminated")
+		r.stopVMLocked(ctx, podUID, "pod_terminated")
 		return
 	}
 	if pod.Spec.NodeName != r.cfg.NodeName {
@@ -349,31 +411,18 @@ func (r *Reconciler) reconcilePod(ctx context.Context, pod *corev1.Pod) {
 
 	r.mu.Lock()
 	_, exists := r.vms[podUID]
-	isStarting := r.starting[podUID]
-	if !exists && !isStarting {
-		r.starting[podUID] = true
-	}
 	r.mu.Unlock()
 	if exists {
 		if vmSpec, err := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec]); err == nil {
-			r.setPaused(ctx, pod, vmSpec.Paused)
+			r.setPausedLocked(ctx, pod, vmSpec.Paused)
 		}
 		return
 	}
-	if isStarting {
-		return
-	}
-
-	defer func() {
-		r.mu.Lock()
-		delete(r.starting, podUID)
-		r.mu.Unlock()
-	}()
 
 	// If the host unit is already active (runner restarted right as pod existed),
 	// adopt instead of re-launching.
 	if st, err := r.mgr.UnitStatus(ctx, podUID); err == nil && st.ActiveState == "active" {
-		r.adoptVM(ctx, pod, st)
+		r.adoptVMLocked(ctx, pod, st)
 		return
 	}
 
@@ -420,8 +469,8 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 			}
 			if startedUnit {
 				_ = r.mgr.StopVMService(context.Background(), podUID)
-				_ = spec.CleanupChroot()
 			}
+			_ = spec.CleanupChroot()
 			_ = fence.Cleanup(podUID)
 		}
 	}()
@@ -573,10 +622,27 @@ func (r *Reconciler) startBridge(podUID string, spec firecracker.JailerSpec) (*b
 }
 
 func (r *Reconciler) stopVM(ctx context.Context, podUID, reason string) {
+	unlock := r.lockVM(podUID)
+	defer unlock()
+	r.stopVMLocked(ctx, podUID, reason)
+}
+
+func (r *Reconciler) stopVMLocked(ctx context.Context, podUID, reason string) {
 	r.mu.Lock()
 	vm := r.vms[podUID]
 	delete(r.vms, podUID)
 	r.mu.Unlock()
+
+	spec := r.jailerSpec(podUID)
+	if vm == nil && reason == "pod_terminated" {
+		// Avoid redundant systemd/fs work on every 30s informer resync for
+		// already-stopped terminated Pods.
+		if _, err := os.Stat(spec.ChrootRoot()); os.IsNotExist(err) {
+			if _, uerr := r.mgr.UnitStatus(ctx, podUID); uerr != nil {
+				return
+			}
+		}
+	}
 
 	if vm != nil && vm.br != nil {
 		vm.br.Close()
@@ -587,7 +653,6 @@ func (r *Reconciler) stopVM(ctx context.Context, podUID, reason string) {
 	if err := r.mgr.StopVMService(ctx, podUID); err != nil {
 		r.cfg.Log.Warn("stop VM service failed", "vm_id", podUID, "reason", reason, "err", err)
 	}
-	spec := r.jailerSpec(podUID)
 	if err := spec.CleanupChroot(); err != nil {
 		r.cfg.Log.Warn("cleanup jailer chroot failed", "vm_id", podUID, "reason", reason, "err", err)
 	}
@@ -605,26 +670,23 @@ func (r *Reconciler) startTerminator(pod *corev1.Pod, netnsPath string) (*termin
 	if sbxName == "" || sbxUID == "" {
 		return nil, fmt.Errorf("pod %s/%s missing Sandbox controller ownerReference", pod.Namespace, pod.Name)
 	}
-	tokenPath := r.cfg.TokenPath
+	instUID, err := newInstanceUID()
+	if err != nil {
+		return nil, fmt.Errorf("mint instance UID: %w", err)
+	}
 	return terminator.Start(terminator.Options{
 		NetNSPath:  netnsPath,
 		ListenAddr: fence.GatewayIP + ":8443",
 		DNSAddr:    fence.GatewayIP + ":53",
 		EgressAddr: r.cfg.EgressAddr,
 		EgressTLS:  r.cfg.EgressTLS,
-		Token: func() (string, error) {
-			b, err := os.ReadFile(tokenPath)
-			if err != nil {
-				return "", err
-			}
-			return strings.TrimSpace(string(b)), nil
-		},
+		Token:      r.readRunnerToken,
 		Identity: terminator.ChannelIdentity{
 			Namespace:   pod.Namespace,
 			SandboxName: sbxName,
 			SandboxUID:  sbxUID,
 			PodUID:      string(pod.UID),
-			InstanceUID: newInstanceUID(),
+			InstanceUID: instUID,
 		},
 		Log: r.cfg.Log.With("pod_uid", string(pod.UID)),
 	})
@@ -639,10 +701,12 @@ func sandboxOwner(pod *corev1.Pod) (string, string) {
 	return "", ""
 }
 
-func newInstanceUID() string {
+func newInstanceUID() (string, error) {
 	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 func waitDir(ctx context.Context, dir string, timeout time.Duration) error {

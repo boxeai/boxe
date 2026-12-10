@@ -1,7 +1,6 @@
 package firecracker
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -200,7 +199,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return fmt.Errorf("firecracker %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAPIBodyBytes = 4 << 20 // 4 MiB
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBodyBytes))
+	if err != nil {
+		return fmt.Errorf("read firecracker %s %s response: %w", method, path, err)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("firecracker %s %s -> HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
@@ -227,19 +230,35 @@ func DialVsock(ctx context.Context, udsPath string, port uint32) (net.Conn, erro
 		_ = conn.Close()
 		return nil, fmt.Errorf("write vsock CONNECT %d: %w", port, err)
 	}
-	br := bufio.NewReader(conn)
-	line, err := br.ReadString('\n')
-	if err != nil {
+	// Read the handshake byte-by-byte (capped at 256 B) so we never over-read
+	// subsequent peer bytes into a bufio.Reader buffer and never allocate unboundedly.
+	const maxHandshake = 256
+	var lineBuf [maxHandshake]byte
+	var n int
+	var b [1]byte
+	for n < maxHandshake {
+		rn, rerr := conn.Read(b[:])
+		if rn > 0 {
+			lineBuf[n] = b[0]
+			n++
+			if b[0] == '\n' {
+				break
+			}
+		}
+		if rerr != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("read vsock handshake: %w", rerr)
+		}
+	}
+	line := string(lineBuf[:n])
+	if !strings.HasSuffix(line, "\n") {
 		_ = conn.Close()
-		return nil, fmt.Errorf("read vsock handshake: %w", err)
+		return nil, errors.New("vsock handshake exceeded 256 bytes")
 	}
 	if !strings.HasPrefix(line, "OK ") {
 		_ = conn.Close()
 		return nil, fmt.Errorf("vsock CONNECT %d refused: %s", port, strings.TrimSpace(line))
 	}
 	_ = conn.SetDeadline(time.Time{})
-	if br.Buffered() > 0 {
-		return nil, errors.New("unexpected buffered bytes after vsock OK")
-	}
 	return conn, nil
 }

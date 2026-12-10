@@ -25,6 +25,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/runner/bridge"
 	"github.com/boxeai/boxe/internal/runner/fence"
 	"github.com/boxeai/boxe/internal/runner/firecracker"
 	"github.com/boxeai/boxe/internal/runner/guestproto"
@@ -92,6 +93,10 @@ func (r *Reconciler) reconcileSnapshotObj(ctx context.Context, obj any) {
 		return
 	}
 	snapUID := string(snap.UID)
+	if err := firecracker.ValidateID(snapUID); err != nil {
+		r.cfg.Log.Warn("invalid snapshot UID; refusing reconcile", "snapshot", snap.Namespace+"/"+snap.Name, "uid", snapUID, "err", err)
+		return
+	}
 
 	r.snapMu.Lock()
 	if r.snapBusy[snapUID] {
@@ -150,6 +155,14 @@ func (r *Reconciler) reconcileSnapshotObj(ctx context.Context, obj any) {
 
 func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxSnapshot) error {
 	srcPodUID := snap.Status.SourcePodUID
+	snapUID := string(snap.UID)
+	if err := firecracker.ValidateID(snapUID); err != nil {
+		return fmt.Errorf("invalid snapshot UID %q: %w", snapUID, err)
+	}
+
+	unlock := r.lockVM(srcPodUID)
+	defer unlock()
+
 	r.mu.Lock()
 	vm, ok := r.vms[srcPodUID]
 	r.mu.Unlock()
@@ -157,27 +170,53 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 		return fmt.Errorf("source VM %s not running on node %s", srcPodUID, r.cfg.NodeName)
 	}
 
-	snapUID := string(snap.UID)
 	dir := r.snapshotDir(snapUID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("mkdir snapshot dir: %w", err)
 	}
+	chrootRoot := vm.spec.ChrootRoot()
+	cleanupSnapOnErr := true
+	defer func() {
+		if cleanupSnapOnErr {
+			_ = os.RemoveAll(dir)
+			_ = os.Remove(filepath.Join(chrootRoot, "snap.vmstate"))
+			_ = os.Remove(filepath.Join(chrootRoot, "snap.mem"))
+		}
+	}()
 
 	fc := firecracker.NewClient(vm.spec.APISockHostPath())
+	wasPaused := vm.paused
 
-	// Pause vCPUs, snapshot Full memory + vmstate inside chroot, XFS-reflink
-	// all drives + move vmstate/mem into snapshots/<snapUID>/, then resume
-	// source VM with a fresh entropy seed and instanceUID.
-	if vm.term != nil {
-		vm.term.Close()
+	// Pause vCPUs (if running), snapshot Full memory + vmstate inside chroot,
+	// XFS-reflink all drives + move vmstate/mem into snapshots/<snapUID>/, then
+	// restore the source VM's pre-snapshot state with a fresh entropy seed and
+	// instanceUID.
+	if !wasPaused {
+		if vm.term != nil {
+			vm.term.Close()
+			vm.term = nil
+		}
+		if err := fc.PatchVMState(ctx, "Paused"); err != nil {
+			// Reopen terminator since vCPUs were never paused.
+			if nsPath, nerr := fence.NetNSPath(srcPodUID); nerr == nil && vm.pod != nil {
+				if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
+					vm.term = newTerm
+				}
+			}
+			return fmt.Errorf("pause source VM: %w", err)
+		}
 	}
-	if err := fc.PatchVMState(ctx, "Paused"); err != nil {
-		return fmt.Errorf("pause source VM: %w", err)
-	}
-	resumed := false
+	resumed := wasPaused
 	defer func() {
 		if !resumed {
 			_ = fc.PatchVMState(context.Background(), "Resumed")
+			if err := sendGuestFixup(context.Background(), vm.spec.VsockHostPath(), ""); err == nil {
+				if nsPath, nerr := fence.NetNSPath(srcPodUID); nerr == nil && vm.pod != nil {
+					if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
+						vm.term = newTerm
+					}
+				}
+			}
 		}
 	}()
 
@@ -189,7 +228,6 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 		return fmt.Errorf("firecracker CreateSnapshot: %w", err)
 	}
 
-	chrootRoot := vm.spec.ChrootRoot()
 	var totalBytes int64
 	moveFile := func(src, dst string) error {
 		if err := os.Rename(src, dst); err != nil {
@@ -230,20 +268,26 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 		return err
 	}
 
-	// Resume source VM, reseed entropy (its state just branched), and reopen
-	// its terminator under a fresh instanceUID.
-	if err := fc.PatchVMState(ctx, "Resumed"); err != nil {
-		return fmt.Errorf("resume source VM: %w", err)
-	}
-	resumed = true
-	_ = sendGuestFixup(ctx, vm.spec.VsockHostPath(), "")
-	if nsPath, err := fence.NetNSPath(srcPodUID); err == nil && vm.pod != nil {
-		if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
-			r.mu.Lock()
-			if cur, ok := r.vms[srcPodUID]; ok {
-				cur.term = newTerm
+	// If the source VM was running before snapshotting, resume it, reseed
+	// entropy (its state just branched), and reopen its terminator under a
+	// fresh instanceUID. Fail closed: do NOT reopen egress if fixup fails.
+	if !wasPaused {
+		if err := fc.PatchVMState(ctx, "Resumed"); err != nil {
+			return fmt.Errorf("resume source VM: %w", err)
+		}
+		resumed = true
+		if err := sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
+			r.cfg.Log.Error("source VM post-snapshot fixup failed; leaving egress closed", "pod_uid", srcPodUID, "err", err)
+		} else if nsPath, err := fence.NetNSPath(srcPodUID); err == nil && vm.pod != nil {
+			if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
+				r.mu.Lock()
+				if cur, ok := r.vms[srcPodUID]; ok {
+					cur.term = newTerm
+				} else {
+					newTerm.Close()
+				}
+				r.mu.Unlock()
 			}
-			r.mu.Unlock()
 		}
 	}
 
@@ -269,6 +313,7 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 	if err := r.patchSnapshotStatus(ctx, snap.Namespace, snap.Name, st); err != nil {
 		return fmt.Errorf("patch snapshot Ready: %w", err)
 	}
+	cleanupSnapOnErr = false
 	r.cfg.Log.Info("snapshot_ready", "snapshot", snap.Namespace+"/"+snap.Name, "uid", snapUID, "size_bytes", totalBytes)
 	return nil
 }
@@ -293,6 +338,9 @@ func (r *Reconciler) patchSnapshotStatus(ctx context.Context, ns, name string, s
 //     and ONLY THEN open the terminator under a fresh instanceUID.
 func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vmSpec podspec.VMSpec) error {
 	podUID := string(pod.UID)
+	if err := firecracker.ValidateID(vmSpec.FromSnapshot); err != nil {
+		return fmt.Errorf("invalid fromSnapshot ID %q: %w", vmSpec.FromSnapshot, err)
+	}
 	snapDir := r.snapshotDir(vmSpec.FromSnapshot)
 	if _, err := os.Stat(filepath.Join(snapDir, "snap.vmstate")); err != nil {
 		return fmt.Errorf("snapshot %s not found on node %s: %w", vmSpec.FromSnapshot, r.cfg.NodeName, err)
@@ -319,8 +367,8 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 			}
 			if startedUnit {
 				_ = r.mgr.StopVMService(context.Background(), podUID)
-				_ = spec.CleanupChroot()
 			}
+			_ = spec.CleanupChroot()
 			_ = fence.Cleanup(podUID)
 		}
 	}()
@@ -385,16 +433,20 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 		return fmt.Errorf("post-restore fixup: %w", err)
 	}
 
-	if !vmSpec.Paused {
+	var br *bridge.Server
+	if vmSpec.Paused {
+		if err := fc.PatchVMState(ctx, "Paused"); err != nil {
+			return fmt.Errorf("pause restored VM: %w", err)
+		}
+	} else {
 		term, err = r.startTerminator(pod, fRes.NetNSPath)
 		if err != nil {
 			return fmt.Errorf("start egress terminator: %w", err)
 		}
-	}
-
-	br, err := r.startBridge(podUID, spec)
-	if err != nil {
-		return err
+		br, err = r.startBridge(podUID, spec)
+		if err != nil {
+			return err
+		}
 	}
 
 	cleanupOnErr = false
@@ -420,7 +472,7 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 	return nil
 }
 
-func (r *Reconciler) setPaused(ctx context.Context, pod *corev1.Pod, wantPaused bool) {
+func (r *Reconciler) setPausedLocked(ctx context.Context, pod *corev1.Pod, wantPaused bool) {
 	podUID := string(pod.UID)
 	r.mu.Lock()
 	vm, ok := r.vms[podUID]
@@ -461,18 +513,29 @@ func (r *Reconciler) setPaused(ctx context.Context, pod *corev1.Pod, wantPaused 
 		r.cfg.Log.Error("resume VM failed", "pod_uid", podUID, "err", err)
 		return
 	}
-	_ = sendGuestFixup(ctx, vm.spec.VsockHostPath(), "")
+	if err := sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
+		r.cfg.Log.Error("post-resume fixup failed; re-pausing VM", "pod_uid", podUID, "err", err)
+		_ = fc.PatchVMState(context.Background(), "Paused")
+		return
+	}
 	var newTerm *terminator.Terminator
 	if nsPath, err := fence.NetNSPath(podUID); err == nil {
 		if t, terr := r.startTerminator(pod, nsPath); terr == nil {
 			newTerm = t
 		} else {
-			r.cfg.Log.Warn("reopen terminator on resume failed", "pod_uid", podUID, "err", terr)
+			r.cfg.Log.Error("reopen terminator on resume failed; re-pausing VM", "pod_uid", podUID, "err", terr)
+			_ = fc.PatchVMState(context.Background(), "Paused")
+			return
 		}
 	}
 	newBr, err := r.startBridge(podUID, vm.spec)
 	if err != nil {
-		r.cfg.Log.Error("rebind guest.sock on resume failed", "pod_uid", podUID, "err", err)
+		if newTerm != nil {
+			newTerm.Close()
+		}
+		r.cfg.Log.Error("rebind guest.sock on resume failed; re-pausing VM", "pod_uid", podUID, "err", err)
+		_ = fc.PatchVMState(context.Background(), "Paused")
+		return
 	}
 	r.mu.Lock()
 	if cur, ok := r.vms[podUID]; ok {
@@ -480,6 +543,13 @@ func (r *Reconciler) setPaused(ctx context.Context, pod *corev1.Pod, wantPaused 
 		cur.br = newBr
 		cur.paused = false
 		cur.pod = pod.DeepCopy()
+	} else {
+		if newTerm != nil {
+			newTerm.Close()
+		}
+		if newBr != nil {
+			newBr.Close()
+		}
 	}
 	r.mu.Unlock()
 	r.cfg.Log.Info("resumed_sandbox_vm", "pod", pod.Namespace+"/"+pod.Name, "pod_uid", podUID)
@@ -487,11 +557,17 @@ func (r *Reconciler) setPaused(ctx context.Context, pod *corev1.Pod, wantPaused 
 
 func sendGuestFixup(ctx context.Context, udsPath, hostname string) error {
 	seed := make([]byte, 64)
-	_, _ = rand.Read(seed)
+	if _, err := rand.Read(seed); err != nil {
+		return fmt.Errorf("generate entropy seed: %w", err)
+	}
 	var b16 [16]byte
-	_, _ = rand.Read(b16[:])
+	if _, err := rand.Read(b16[:]); err != nil {
+		return fmt.Errorf("generate boot_id: %w", err)
+	}
 	bootID := fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b16[0:4], b16[4:6], b16[6:8], b16[8:10], b16[10:16])
-	_, _ = rand.Read(b16[:])
+	if _, err := rand.Read(b16[:]); err != nil {
+		return fmt.Errorf("generate machine-id: %w", err)
+	}
 	machineID := hex.EncodeToString(b16[:])
 
 	reqBody := guestproto.FixupRequest{

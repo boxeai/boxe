@@ -179,6 +179,9 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 // controlled by this Sandbox.
 func boxePod(ctx context.Context, c *Clients, sb *v1alpha1.Sandbox) (*corev1.Pod, error) {
 	ns, name, st := sb.Namespace, sb.Name, sb.Status
+	if st.Phase == v1alpha1.SandboxPaused {
+		return nil, fmt.Errorf("Sandbox %s/%s is Paused; resume it first with: boxectl sandbox resume %s -n %s", ns, name, name, ns)
+	}
 	s := SummaryOfSandbox(sb)
 	if !s.Bound || st.PodUID == "" {
 		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Pod (state %s)", ns, name, s.State)

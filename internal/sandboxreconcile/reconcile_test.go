@@ -382,16 +382,6 @@ func TestRefusedCreate(t *testing.T) {
 	if st.Phase != v1alpha1.SandboxFailed || c.Reason != v1alpha1.ReasonPodRefused || !strings.Contains(c.Message, "boxe-sandbox-pod") {
 		t.Fatalf("%+v", st)
 	}
-
-	// Unfenced-namespace refusal requeues fast while fence.Controller labels the namespace.
-	w = newWorld(t, nil, boxe("alice"), class(classSpec()))
-	w.kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), name, errString("namespace does not carry boxe.ai/fenced=true"))
-	})
-	after, err = w.r.Reconcile(context.Background(), ns, name)
-	if err != nil || after != RequeuePending {
-		t.Fatalf("unfenced requeue=%v err=%v", after, err)
-	}
 }
 
 func TestReady(t *testing.T) {

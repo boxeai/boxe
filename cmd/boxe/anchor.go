@@ -60,7 +60,7 @@ func runAnchor(ctx context.Context, args []string, stdout io.Writer, log *slog.L
 		if ctx.Err() != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			req, _ := http.NewRequestWithContext(shutdownCtx, http.MethodPost, "http://unix/shutdown", nil)
-			if resp, err := readyClient.Do(req); err == nil {
+			if resp, err := logClient.Do(req); err == nil {
 				_ = resp.Body.Close()
 			}
 			cancel()
@@ -265,9 +265,15 @@ func runGuestExec(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		_ = writeFrame(guestproto.ExecFrame{Type: "eof"})
 	}
 
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
+
 	for {
 		f, err := guestproto.ReadFrame(br)
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if errors.Is(err, io.EOF) {
 				return errors.New("guest-exec stream closed before exit frame")
 			}

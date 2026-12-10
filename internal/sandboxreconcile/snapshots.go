@@ -89,13 +89,21 @@ func (r *Reconciler) ReconcileSnapshot(ctx context.Context, ns, name string) (ti
 				st := snap.Status
 				st.Phase = v1alpha1.SnapshotLost
 				st.ObservedGeneration = snap.Generation
-				_ = r.patchSnapshotStatus(ctx, ns, name, st)
+				if err := r.patchSnapshotStatus(ctx, ns, name, st); err != nil {
+					return RequeuePending, err
+				}
 			}
 		}
+		return r.Resync, nil
+	}
+
+	// Terminal failure on an unbound snapshot is final: never re-resolve or
+	// resurrect if a new Sandbox later reuses the same name.
+	if snap.Status.Phase == v1alpha1.SnapshotFailed {
 		return 0, nil
 	}
 
-	// New snapshot: resolve source Sandbox and its running Anchor Pod.
+	// New snapshot: resolve source Sandbox and its running, ready Anchor Pod.
 	srcName := snap.Spec.SourceSandbox
 	su, err := r.Dynamic.Resource(sandboxcli.BoxeSandboxGVR).Namespace(ns).Get(ctx, srcName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -108,6 +116,9 @@ func (r *Reconciler) ReconcileSnapshot(ctx context.Context, ns, name string) (ti
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(su.Object, &sb); err != nil {
 		return RequeueFailed, err
 	}
+	if sb.DeletionTimestamp != nil {
+		return r.failSnapshot(ctx, &snap, "SourceSandboxTerminating", fmt.Sprintf("source Sandbox %s/%s is terminating", ns, srcName))
+	}
 	pod, err := r.Kube.CoreV1().Pods(ns).Get(ctx, srcName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return RequeuePending, nil
@@ -115,7 +126,13 @@ func (r *Reconciler) ReconcileSnapshot(ctx context.Context, ns, name string) (ti
 	if err != nil {
 		return RequeueFailed, err
 	}
+	if pod.DeletionTimestamp != nil {
+		return r.failSnapshot(ctx, &snap, "SourceSandboxTerminating", fmt.Sprintf("source Anchor Pod %s/%s is terminating", ns, srcName))
+	}
 	if !sandboxrender.Controls(&sb, pod) || pod.Status.Phase != corev1.PodRunning || pod.Spec.NodeName == "" {
+		return RequeuePending, nil
+	}
+	if !sb.Spec.Paused && !podConditionReady(pod) {
 		return RequeuePending, nil
 	}
 	classRef := sb.Status.Class
@@ -165,6 +182,15 @@ func (r *Reconciler) ReconcileSnapshot(ctx context.Context, ns, name string) (ti
 	return 0, nil
 }
 
+func podConditionReady(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Reconciler) failSnapshot(ctx context.Context, snap *v1alpha1.SandboxSnapshot, reason, msg string) (time.Duration, error) {
 	st := snap.Status
 	st.ObservedGeneration = snap.Generation
@@ -179,14 +205,16 @@ func (r *Reconciler) failSnapshot(ctx context.Context, snap *v1alpha1.SandboxSna
 	if err := r.patchSnapshotStatus(ctx, snap.Namespace, snap.Name, st); err != nil {
 		return RequeuePending, err
 	}
-	return RequeueFailed, nil
+	return 0, nil
 }
 
 func (r *Reconciler) patchSnapshotStatus(ctx context.Context, ns, name string, st v1alpha1.SandboxSnapshotStatus) error {
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	body, err := json.Marshal(map[string]any{"status": st})
 	if err != nil {
 		return err
 	}
-	_, err = r.Dynamic.Resource(SnapshotGVR).Namespace(ns).Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{FieldManager: FieldManager}, "status")
+	_, err = r.Dynamic.Resource(SnapshotGVR).Namespace(ns).Patch(pctx, name, types.MergePatchType, body, metav1.PatchOptions{FieldManager: FieldManager}, "status")
 	return err
 }

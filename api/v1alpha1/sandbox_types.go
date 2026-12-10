@@ -49,7 +49,7 @@ type Sandbox struct {
 // args or env is the image's own and the class's.
 //
 // +kubebuilder:validation:XValidation:rule="has(self.image) == has(oldSelf.image) && has(self.command) == has(oldSelf.command) && has(self.args) == has(oldSelf.args) && has(self.env) == has(oldSelf.env) && has(self.resources) == has(oldSelf.resources) && has(self.fromSnapshot) == has(oldSelf.fromSnapshot)",message="only spec.paused may be changed on an existing Sandbox; delete it and create another"
-// +kubebuilder:validation:XValidation:rule="!has(self.fromSnapshot) || (!has(self.image) && !has(self.command) && !has(self.args) && !has(self.env))",message="fromSnapshot cannot be combined with image, command, args, or env"
+// +kubebuilder:validation:XValidation:rule="!has(self.fromSnapshot) || (!has(self.image) && !has(self.command) && !has(self.args) && !has(self.env) && !has(self.resources))",message="fromSnapshot cannot be combined with image, command, args, env, or resources"
 type SandboxSpec struct {
 	// ClassName names the SandboxClass the Sandbox is made from. The
 	// requester needs the verb use on that class in the Sandbox's

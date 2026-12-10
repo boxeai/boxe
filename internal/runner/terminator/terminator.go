@@ -17,6 +17,14 @@ import (
 	"github.com/boxeai/boxe/internal/h2conn"
 )
 
+const (
+	terminatorDialTimeout    = 5 * time.Second
+	terminatorConnectTimeout = 15 * time.Second
+	terminatorDNSTimeout     = 5 * time.Second
+	terminatorMaxUDPDNS      = 64
+	terminatorMaxUDPPacket   = 4096
+)
+
 // Terminator terminates Guest CONNECT and DNS traffic on a VM's host netns and
 // forwards it over component mTLS + node-bound runner SA token to boxe-egress.
 type Terminator struct {
@@ -71,13 +79,15 @@ func Start(opts Options) (*Terminator, error) {
 		cancel: cancel,
 	}
 	t.pool.Dial = func(dctx context.Context) (*http.ClientConn, error) {
-		var d net.Dialer
-		raw, derr := d.DialContext(dctx, "tcp", opts.EgressAddr)
+		dialCtx, dcancel := context.WithTimeout(dctx, terminatorDialTimeout)
+		defer dcancel()
+		d := net.Dialer{Timeout: terminatorDialTimeout, KeepAlive: 30 * time.Second}
+		raw, derr := d.DialContext(dialCtx, "tcp", opts.EgressAddr)
 		if derr != nil {
 			return nil, derr
 		}
 		tc := tls.Client(raw, tlsCfg)
-		if herr := tc.HandshakeContext(dctx); herr != nil {
+		if herr := tc.HandshakeContext(dialCtx); herr != nil {
 			_ = raw.Close()
 			return nil, herr
 		}
@@ -94,7 +104,11 @@ func Start(opts Options) (*Terminator, error) {
 	t.srv = &http.Server{
 		Handler:           http.HandlerFunc(t.serveHTTP),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 		Protocols:         &protos,
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams: 256,
+		},
 	}
 	go func() { _ = t.srv.Serve(ln) }()
 	if pc != nil {
@@ -200,14 +214,18 @@ func (t *Terminator) handleConnect(w http.ResponseWriter, r *http.Request) {
 	t.stampIdentityHeaders(upReq.Header)
 	upReq.Header.Set("Proxy-Authorization", "Bearer "+tok)
 
+	// Bound reserve + CONNECT handshake wait without capping the tunnel lifetime.
+	rtTimer := time.AfterFunc(terminatorConnectTimeout, cancel)
 	cc, err := t.pool.Reserve(reqCtx)
 	if err != nil {
+		rtTimer.Stop()
 		_ = pr.Close()
 		_ = pw.Close()
 		http.Error(w, "egress dial failed", http.StatusBadGateway)
 		return
 	}
 	upResp, err := cc.RoundTrip(upReq)
+	rtTimer.Stop()
 	if err != nil {
 		_ = pr.Close()
 		_ = pw.Close()
@@ -235,7 +253,10 @@ func (t *Terminator) handleConnect(w http.ResponseWriter, r *http.Request) {
 		_ = upResp.Body.Close()
 		_ = r.Body.Close()
 	})
-	defer stopClose()
+	defer func() {
+		cancel()
+		stopClose()
+	}()
 
 	upDone := make(chan struct{})
 	go func() {
@@ -272,10 +293,15 @@ func (t *Terminator) handleConnect(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	_ = pw.Close()
+	_ = r.Body.Close()
+	<-upDone
 }
 
 func (t *Terminator) handleDNSQuery(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(terminatorDNSTimeout))
 	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	_ = rc.SetReadDeadline(time.Time{})
 	if err != nil {
 		http.Error(w, "read dns query", http.StatusBadRequest)
 		return
@@ -284,7 +310,9 @@ func (t *Terminator) handleDNSQuery(w http.ResponseWriter, r *http.Request) {
 	if transport != "tcp" {
 		transport = "udp"
 	}
-	status, respBody, err := t.forwardDNS(r.Context(), body, transport)
+	dnsCtx, cancel := context.WithTimeout(r.Context(), terminatorDNSTimeout)
+	defer cancel()
+	status, respBody, err := t.forwardDNS(dnsCtx, body, transport)
 	if err != nil {
 		http.Error(w, "dns forward failed", http.StatusBadGateway)
 		return
@@ -295,15 +323,27 @@ func (t *Terminator) handleDNSQuery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (t *Terminator) serveUDPDNS() {
-	buf := make([]byte, 4096)
+	sem := make(chan struct{}, terminatorMaxUDPDNS)
+	// +1 byte detects truncated datagrams exceeding terminatorMaxUDPPacket.
+	buf := make([]byte, terminatorMaxUDPPacket+1)
 	for {
 		n, addr, err := t.udpConn.ReadFrom(buf)
 		if err != nil {
 			return
 		}
+		if n == 0 || n > terminatorMaxUDPPacket {
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			// Drop under flood to protect host boxe-runner memory/CPU.
+			continue
+		}
 		pkt := append([]byte(nil), buf[:n]...)
 		go func(q []byte, dst net.Addr) {
-			ctx, cancel := context.WithTimeout(t.ctx, 5*time.Second)
+			defer func() { <-sem }()
+			ctx, cancel := context.WithTimeout(t.ctx, terminatorDNSTimeout)
 			defer cancel()
 			status, resp, err := t.forwardDNS(ctx, q, "udp")
 			if err == nil && status == http.StatusOK && len(resp) > 0 {

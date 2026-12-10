@@ -5,6 +5,8 @@ package image
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +29,11 @@ func (s *Store) runBuilderVM(ctx context.Context, digestHex, inputTar string, in
 		return errors.New("image builder requires KernelPath and BuilderRootfs")
 	}
 
-	buildID := fmt.Sprintf("img-%s-%d", digestHex[:12], time.Now().UnixNano()%1_000_000)
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Errorf("generate builder id: %w", err)
+	}
+	buildID := fmt.Sprintf("img-%s-%s", digestHex[:12], hex.EncodeToString(suffix[:]))
 	spec := firecracker.JailerSpec{
 		ID:             buildID,
 		JailerBin:      filepath.Join(s.cfg.DataDir, "bin", s.cfg.FirecrackerVer, "jailer"),
@@ -161,12 +167,22 @@ func waitUnitExit(ctx context.Context, mgr *systemd.Manager, id string, timeout 
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		st, err := mgr.UnitStatus(ctx, id)
 		if err != nil {
-			// Transient unit already exited and was garbage-collected by systemd.
-			return nil
-		}
-		if st.ActiveState == "inactive" || st.ActiveState == "failed" {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if systemd.IsUnitNotFound(err) {
+				// Transient unit already exited and was garbage-collected by systemd.
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("builder VM %s status check failed: %w", id, err)
+			}
+		} else if st.ActiveState == "inactive" || st.ActiveState == "failed" {
 			return nil
 		}
 		if time.Now().After(deadline) {

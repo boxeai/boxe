@@ -67,7 +67,10 @@ func (p *Pool) Reserve(ctx context.Context) (*http.ClientConn, error) {
 		p.dialing = d
 		p.mu.Unlock()
 
-		cc, err := p.Dial(ctx)
+		// Dial with a detached context so a single caller's cancellation does
+		// not poison concurrent waiters sharing this dial attempt.
+		dialCtx := context.WithoutCancel(ctx)
+		cc, err := p.Dial(dialCtx)
 		p.mu.Lock()
 		p.dialing = nil
 		if err == nil {

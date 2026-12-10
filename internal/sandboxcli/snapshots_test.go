@@ -43,7 +43,7 @@ func TestSnapshotPauseResumeAndFromSnapshot(t *testing.T) {
 	}
 
 	// 3. pause & resume patch spec.paused.
-	code, out, errOut := w.run("", "pause", testClaim)
+	code, out, errOut := w.run("", "pause", testClaim, "--no-wait")
 	if code != ExitOK || !strings.Contains(out, "paused") {
 		t.Fatalf("pause: exit %d out=%q err=%q", code, out, errOut)
 	}
@@ -56,7 +56,7 @@ func TestSnapshotPauseResumeAndFromSnapshot(t *testing.T) {
 		t.Fatalf("expected spec.paused=true after pause")
 	}
 
-	code, out, errOut = w.run("", "resume", testClaim)
+	code, out, errOut = w.run("", "resume", testClaim, "--no-wait")
 	if code != ExitOK || !strings.Contains(out, "resumed") {
 		t.Fatalf("resume: exit %d out=%q err=%q", code, out, errOut)
 	}

@@ -158,8 +158,8 @@ func validateTokenRequest(req *identityv1.MintSandboxTokenRequest) *refusal {
 	if len(validation.IsDNS1123Label(req.Namespace)) != 0 {
 		return bad("namespace is not a DNS-1123 label")
 	}
-	if len(validation.IsDNS1123Subdomain(req.SandboxName)) != 0 {
-		return bad("sandbox_name is not a DNS-1123 subdomain")
+	if len(validation.IsDNS1123Label(req.SandboxName)) != 0 {
+		return bad("sandbox_name is not a DNS-1123 label")
 	}
 	if !validUID(req.SandboxUid) {
 		return bad("sandbox_uid is not a Kubernetes UID")

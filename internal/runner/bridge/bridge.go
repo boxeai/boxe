@@ -88,6 +88,11 @@ func Start(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", opts.SockPath, err)
 	}
+	// Verify the created path is a Unix socket (not a symlink) before chmod/chown.
+	if fi, serr := os.Lstat(opts.SockPath); serr != nil || fi.Mode()&os.ModeSocket == 0 {
+		_ = ln.Close()
+		return nil, fmt.Errorf("sock path %s is not a socket: %w", opts.SockPath, serr)
+	}
 	if err := os.Chmod(opts.SockPath, 0o660); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("chmod %s: %w", opts.SockPath, err)
@@ -274,6 +279,8 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 		if cw, ok := clientConn.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
+		// Unblock clientConn -> guestConn if the client never closes its write half.
+		_ = clientConn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 	}()
 	wg.Wait()
 }

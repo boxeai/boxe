@@ -19,6 +19,8 @@ spec:
       allowPrivilegeEscalation: false
       privileged: false
       readOnlyRootFilesystem: true
+      capabilities:
+        drop: [ALL]
     resources: {limits: {memory: 256Mi}}
     volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
   volumes:

@@ -74,7 +74,10 @@ spec:
   - expression: >-
       object.?status.?node.orValue('') == oldObject.?status.?node.orValue('') &&
       object.?status.?sourceSandboxUID.orValue('') == oldObject.?status.?sourceSandboxUID.orValue('') &&
-      object.?status.?sourcePodUID.orValue('') == oldObject.?status.?sourcePodUID.orValue('')
+      object.?status.?sourcePodUID.orValue('') == oldObject.?status.?sourcePodUID.orValue('') &&
+      object.?status.?class == oldObject.?status.?class &&
+      object.?status.?resources == oldObject.?status.?resources &&
+      object.?status.?observedGeneration.orValue(0) == oldObject.?status.?observedGeneration.orValue(0)
     message: 'boxe-runner may not modify controller-owned SandboxSnapshot status fields'
     reason: Forbidden
 ---
@@ -84,6 +87,41 @@ metadata:
   name: boxe-runner-snapshot-status
 spec:
   policyName: boxe-runner-snapshot-status
+  validationActions: [Deny]
+---
+# Guard metadata.labels['boxe.ai/node'] on SandboxSnapshots: only boxe-controller
+# may bind or modify a snapshot's node label so users cannot wedge snapshots or
+# strip the node label before deletion to leak host XFS snapshot directories.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: boxe-snapshot-node-label
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [boxe.ai]
+      apiVersions: [v1alpha1]
+      operations: [CREATE, UPDATE]
+      resources: [sandboxsnapshots]
+  matchConditions:
+  - name: not-boxe-controller
+    expression: request.userInfo.username != 'system:serviceaccount:boxe-system:boxe-controller'
+  validations:
+  - expression: >-
+      request.operation == 'CREATE'
+        ? !object.metadata.?labels[?'boxe.ai/node'].hasValue()
+        : object.metadata.?labels[?'boxe.ai/node'].orValue('') == oldObject.metadata.?labels[?'boxe.ai/node'].orValue('') &&
+          object.metadata.?labels[?'boxe.ai/node'].hasValue() == oldObject.metadata.?labels[?'boxe.ai/node'].hasValue()
+    message: 'only boxe-controller may set or modify label boxe.ai/node on a SandboxSnapshot'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: boxe-snapshot-node-label
+spec:
+  policyName: boxe-snapshot-node-label
   validationActions: [Deny]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -137,8 +175,11 @@ spec:
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --cert=/var/run/boxe-certs/tls.crt
         - --key=/var/run/boxe-certs/tls.key
-        - --trust-bundle=/var/run/boxe-certs/ca.crt
+        - --trust-bundle=/var/run/boxe-certs/ca.pem
         - --egress-token=/var/run/secrets/boxe-egress/token
+        resources:
+          requests: {cpu: 100m, memory: 128Mi}
+          limits: {memory: 1Gi}
         env:
         - name: BOXE_TRUST_DOMAIN
           valueFrom:
@@ -177,8 +218,17 @@ spec:
           mountPath: /dev/net/tun
       volumes:
       - name: runner-id
-        secret:
-          secretName: boxe-runner-id
+        projected:
+          sources:
+          - secret:
+              name: boxe-runner-id
+              items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+          - clusterTrustBundle:
+              signerName: boxe.ai/component-identity
+              labelSelector: {}
+              path: ca.pem
       - name: egress-token
         projected:
           sources:

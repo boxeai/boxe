@@ -631,7 +631,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 			FailureThreshold: 3,
 		},
 		VolumeMounts: []corev1.VolumeMount{
-			{Name: podspec.VolumeRunnerSock, MountPath: podspec.AnchorSockDir},
+			{Name: podspec.VolumeRunnerSock, MountPath: podspec.AnchorSockDir, ReadOnly: true},
 		},
 	}
 	volumes := []corev1.Volume{

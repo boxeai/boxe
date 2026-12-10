@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,6 +50,15 @@ func (s JailerSpec) PrepareChroot(kernelSrc, rootfsSrc string) error {
 	return nil
 }
 
+func (s JailerSpec) safeChrootPath(relName string) (string, error) {
+	root := filepath.Clean(s.ChrootRoot())
+	dst := filepath.Clean(filepath.Join(root, relName))
+	if dst == root || !strings.HasPrefix(dst, root+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes chroot root", relName)
+	}
+	return dst, nil
+}
+
 // StageFile clones (or copies) src into <ChrootRoot>/<relName> and sets
 // ownership to UID:GID so the jailed non-root Firecracker process can access it.
 func (s JailerSpec) StageFile(src, relName string, mode os.FileMode) (string, error) {
@@ -58,7 +68,10 @@ func (s JailerSpec) StageFile(src, relName string, mode os.FileMode) (string, er
 	if s.UID == 0 || s.GID == 0 {
 		return "", fmt.Errorf("jailer UID and GID must be non-root (got %d:%d)", s.UID, s.GID)
 	}
-	dst := filepath.Join(s.ChrootRoot(), relName)
+	dst, err := s.safeChrootPath(relName)
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
 	}
@@ -80,7 +93,10 @@ func (s JailerSpec) CreateSparseFile(relName string, sizeBytes int64, mode os.Fi
 	if s.UID == 0 || s.GID == 0 {
 		return "", fmt.Errorf("jailer UID and GID must be non-root (got %d:%d)", s.UID, s.GID)
 	}
-	dst := filepath.Join(s.ChrootRoot(), relName)
+	dst, err := s.safeChrootPath(relName)
+	if err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
 	}

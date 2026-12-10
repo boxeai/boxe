@@ -43,6 +43,9 @@ func runSnapshot(args []string, env Env) error {
 	}
 	ctx, cancel := background()
 	defer cancel()
+	if env.Context != nil {
+		ctx = env.Context
+	}
 
 	u := &unstructured.Unstructured{
 		Object: map[string]any{
@@ -73,11 +76,18 @@ func runSnapshot(args []string, env Env) error {
 					fmt.Fprintf(env.Stdout, "SandboxSnapshot %s/%s Ready (node=%s, size=%d bytes)\n", ns, name, snap.Status.Node, snap.Status.SizeBytes)
 					return nil
 				case v1alpha1.SnapshotFailed, v1alpha1.SnapshotIncompatible, v1alpha1.SnapshotLost:
+					for _, cond := range snap.Status.Conditions {
+						if cond.Type == v1alpha1.ConditionReady && cond.Message != "" {
+							return fmt.Errorf("SandboxSnapshot %s/%s is %s (%s: %s)", ns, name, snap.Status.Phase, cond.Reason, cond.Message)
+						}
+					}
 					return fmt.Errorf("SandboxSnapshot %s/%s is %s", ns, name, snap.Status.Phase)
 				}
 			}
 		} else if apierrors.IsNotFound(err) {
 			return fmt.Errorf("SandboxSnapshot %s/%s disappeared while waiting", ns, name)
+		} else if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+			return fmt.Errorf("reading SandboxSnapshot %s/%s: %w", ns, name, shortErr(err))
 		}
 		select {
 		case <-wctx.Done():
@@ -89,10 +99,14 @@ func runSnapshot(args []string, env Env) error {
 
 func runPause(args []string, env Env, paused bool) error {
 	verb := "pause"
+	wantPhase := v1alpha1.SandboxPaused
 	if !paused {
 		verb = "resume"
+		wantPhase = v1alpha1.SandboxReady
 	}
-	f := newFlags(env, verb, "<name> [-n <namespace>]")
+	f := newFlags(env, verb, "<name> [-n <namespace>] [--no-wait] [--timeout <duration>]")
+	noWait := f.fs.Bool("no-wait", false, "return once spec.paused is patched, without waiting for phase transition.")
+	timeout := f.fs.Duration("timeout", defaultTimeout, "how long to wait for the Sandbox to reach "+string(wantPhase)+".")
 	pos, after, err := f.parse(args)
 	if err != nil {
 		return err
@@ -104,16 +118,46 @@ func runPause(args []string, env Env, paused bool) error {
 	if err != nil {
 		return err
 	}
+	if *timeout <= 0 {
+		return errUsage{"--timeout must be positive"}
+	}
 	c, ns, err := f.connect(env)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := background()
 	defer cancel()
+	if env.Context != nil {
+		ctx = env.Context
+	}
 
 	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"paused": paused}})
 	if _, err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("%s Sandbox %s/%s: %w", verb, ns, name, shortErr(err))
+	}
+	if !*noWait {
+		wctx, wcancel := context.WithTimeout(ctx, *timeout)
+		defer wcancel()
+		for {
+			sb, gerr := c.getBoxe(wctx, ns, name)
+			if gerr == nil {
+				if sb.Status.Phase == wantPhase {
+					break
+				}
+				if sb.Status.Phase == v1alpha1.SandboxFailed {
+					return fmt.Errorf("Sandbox %s/%s is Failed", ns, name)
+				}
+			} else if apierrors.IsNotFound(gerr) {
+				return fmt.Errorf("Sandbox %s/%s disappeared while waiting", ns, name)
+			} else if apierrors.IsForbidden(gerr) || apierrors.IsUnauthorized(gerr) {
+				return fmt.Errorf("reading Sandbox %s/%s: %w", ns, name, shortErr(gerr))
+			}
+			select {
+			case <-wctx.Done():
+				return fmt.Errorf("timed out after %s waiting for Sandbox %s/%s to become %s", *timeout, ns, name, wantPhase)
+			case <-time.After(env.PollInterval):
+			}
+		}
 	}
 	if paused {
 		fmt.Fprintf(env.Stdout, "Sandbox %s/%s paused\n", ns, name)

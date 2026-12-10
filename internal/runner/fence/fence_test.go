@@ -7,8 +7,8 @@ func TestNetNSNameAndPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NetNSName: %v", err)
 	}
-	if name != "bx-bfd9c4fb-3b40-49" {
-		t.Fatalf("got %q, want bx-bfd9c4fb-3b40-49", name)
+	if name != "bx-bfd9c4fb-3b40-49c5-bca6-7c992bdcf8b1" {
+		t.Fatalf("got %q, want bx-bfd9c4fb-3b40-49c5-bca6-7c992bdcf8b1", name)
 	}
 	p, err := NetNSPath("gate1")
 	if err != nil || p != "/run/netns/bx-gate1" {

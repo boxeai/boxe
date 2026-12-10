@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -216,7 +215,13 @@ func (a *guestAgentServer) handleStart(w http.ResponseWriter, r *http.Request) {
 
 	a.mu.Lock()
 	if a.started {
+		exited := a.exited
+		reason := a.reason
 		a.mu.Unlock()
+		if exited {
+			http.Error(w, "workload already exited: "+reason, http.StatusGone)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -258,7 +263,11 @@ func (a *guestAgentServer) startWorkload(req guestproto.StartRequest) error {
 					return fmt.Errorf("mkfs.ext4 /dev/vdc: %w: %s", ferr, strings.TrimSpace(string(out)))
 				}
 			}
-			target := filepath.Join(guestRootfsDir, strings.TrimPrefix(req.DiskMountPath, "/"))
+			cleanRel := filepath.Clean("/" + req.DiskMountPath)
+			target := filepath.Clean(filepath.Join(guestRootfsDir, strings.TrimPrefix(cleanRel, "/")))
+			if target == guestRootfsDir || !strings.HasPrefix(target, guestRootfsDir+"/") {
+				return fmt.Errorf("invalid disk mount path %q", req.DiskMountPath)
+			}
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return fmt.Errorf("mkdir disk mount %s: %w", target, err)
 			}
@@ -320,6 +329,7 @@ func (a *guestAgentServer) startWorkload(req guestproto.StartRequest) error {
 
 func (a *guestAgentServer) monitorReadiness(readyCmd []string) {
 	// Wait briefly for runc container state to become running.
+	running := false
 	for i := 0; i < 100; i++ {
 		a.mu.Lock()
 		exited := a.exited
@@ -329,9 +339,14 @@ func (a *guestAgentServer) monitorReadiness(readyCmd []string) {
 		}
 		out, err := exec.Command("runc", "state", guestContainer).Output()
 		if err == nil && strings.Contains(string(out), `"status": "running"`) {
+			running = true
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if !running {
+		a.log.Warn("runc container did not reach running state within 10s")
+		return
 	}
 
 	if len(readyCmd) == 0 {
@@ -351,8 +366,11 @@ func (a *guestAgentServer) monitorReadiness(readyCmd []string) {
 		if exited {
 			return
 		}
+		probeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		args := append([]string{"exec", guestContainer}, readyCmd...)
-		if err := exec.Command("runc", args...).Run(); err == nil {
+		err := exec.CommandContext(probeCtx, "runc", args...).Run()
+		cancel()
+		if err == nil {
 			a.mu.Lock()
 			if !a.exited {
 				a.ready = true
@@ -439,7 +457,7 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", guestproto.ExecUpgradeHeader)
 
-	line, err := brw.ReadBytes('\n')
+	line, err := guestproto.ReadBoundedLine(brw.Reader, guestproto.MaxFrameBytes)
 	if err != nil {
 		return
 	}
@@ -449,8 +467,11 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	execCtx, execCancel := context.WithCancel(context.Background())
+	defer execCancel()
+
 	runcArgs := append([]string{"exec", guestContainer}, start.Command...)
-	cmd := exec.Command("runc", runcArgs...)
+	cmd := exec.CommandContext(execCtx, "runc", runcArgs...)
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
 		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
@@ -472,19 +493,26 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var writeMu sync.Mutex
-	send := func(f guestproto.ExecFrame) {
+	send := func(f guestproto.ExecFrame) bool {
 		writeMu.Lock()
-		_ = guestproto.WriteFrame(conn, f)
+		werr := guestproto.WriteFrame(conn, f)
 		writeMu.Unlock()
+		if werr != nil {
+			execCancel()
+			return false
+		}
+		return true
 	}
 
 	// Pump stdin frames from client -> process stdin.
 	go func() {
 		defer func() { _ = stdinPipe.Close() }()
-		br := bufio.NewReader(brw)
 		for {
-			f, rerr := guestproto.ReadFrame(br)
+			f, rerr := guestproto.ReadFrame(brw.Reader)
 			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					execCancel()
+				}
 				return
 			}
 			switch f.Type {
@@ -507,7 +535,9 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 		for {
 			n, rerr := src.Read(buf)
 			if n > 0 {
-				send(guestproto.DataFrame(kind, buf[:n]))
+				if !send(guestproto.DataFrame(kind, buf[:n])) {
+					return
+				}
 			}
 			if rerr != nil {
 				return
@@ -556,27 +586,52 @@ func (a *guestAgentServer) handleFixup(w http.ResponseWriter, r *http.Request) {
 	if req.UnixNano > 0 {
 		ts := unix.NsecToTimespec(req.UnixNano)
 		if err := unix.ClockSettime(unix.CLOCK_REALTIME, &ts); err != nil {
-			a.log.Warn("clock_settime failed", "err", err)
+			http.Error(w, "clock_settime: "+err.Error(), http.StatusInternalServerError)
+			return
 		}
 	}
 	if req.BootID != "" {
 		const bootIDFile = "/run/boxe/boot_id"
-		_ = os.MkdirAll("/run/boxe", 0o755)
-		_ = os.WriteFile(bootIDFile, []byte(req.BootID+"\n"), 0o644)
-		bindBootIDInContainer(bootIDFile)
+		if err := os.MkdirAll("/run/boxe", 0o755); err != nil {
+			http.Error(w, "mkdir /run/boxe: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := os.WriteFile(bootIDFile, []byte(req.BootID+"\n"), 0o644); err != nil {
+			http.Error(w, "write boot_id: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := bindBootIDInContainer(bootIDFile); err != nil {
+			http.Error(w, "bind boot_id in container: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	if req.MachineID != "" {
 		const machIDFile = "/run/boxe/machine-id"
-		_ = os.MkdirAll("/run/boxe", 0o755)
-		_ = os.WriteFile(machIDFile, []byte(req.MachineID+"\n"), 0o644)
-		_ = os.WriteFile("/etc/machine-id", []byte(req.MachineID+"\n"), 0o644)
+		if err := os.MkdirAll("/run/boxe", 0o755); err != nil {
+			http.Error(w, "mkdir /run/boxe: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := os.WriteFile(machIDFile, []byte(req.MachineID+"\n"), 0o644); err != nil {
+			http.Error(w, "write /run/boxe/machine-id: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if err := os.WriteFile("/etc/machine-id", []byte(req.MachineID+"\n"), 0o644); err != nil {
+			http.Error(w, "write /etc/machine-id: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	if req.Hostname != "" {
-		_ = unix.Sethostname([]byte(req.Hostname))
+		if err := unix.Sethostname([]byte(req.Hostname)); err != nil {
+			http.Error(w, "sethostname: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// Flush eth0 neighbor table and restore the constant gateway ARP entry.
 	_ = exec.Command("ip", "neigh", "flush", "dev", "eth0").Run()
-	_ = exec.Command("ip", "neigh", "replace", "10.200.0.1", "lladdr", "02:fc:00:00:00:01", "nud", "permanent", "dev", "eth0").Run()
+	if out, err := exec.Command("ip", "neigh", "replace", "10.200.0.1", "lladdr", "02:fc:00:00:00:01", "nud", "permanent", "dev", "eth0").CombinedOutput(); err != nil {
+		http.Error(w, fmt.Sprintf("ip neigh replace: %v: %s", err, strings.TrimSpace(string(out))), http.StatusInternalServerError)
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
@@ -621,45 +676,50 @@ func initGuestIdentityFiles() {
 	}
 }
 
-func bindBootIDInContainer(src string) {
+func bindBootIDInContainer(src string) error {
 	out, err := exec.Command("runc", "state", guestContainer).Output()
 	if err != nil {
-		return
+		return fmt.Errorf("runc state: %w", err)
 	}
 	var st struct {
 		Pid int `json:"pid"`
 	}
 	if err := json.Unmarshal(out, &st); err != nil || st.Pid <= 0 {
-		return
+		return fmt.Errorf("invalid runc state pid=%d: %w", st.Pid, err)
 	}
 	data, err := os.ReadFile(src)
 	if err != nil {
-		return
+		return fmt.Errorf("read %s: %w", src, err)
 	}
 	ctrPath := fmt.Sprintf("/proc/%d/root/dev/shm/.boxe-boot-id", st.Pid)
 	if err := os.WriteFile(ctrPath, data, 0o444); err != nil {
-		return
+		return fmt.Errorf("write %s: %w", ctrPath, err)
 	}
 	mntFD, err := unix.Open(fmt.Sprintf("/proc/%d/ns/mnt", st.Pid), unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return
+		return fmt.Errorf("open container mntns: %w", err)
 	}
-	done := make(chan struct{})
+	errCh := make(chan error, 1)
 	go func() {
 		// Lock OS thread and intentionally do NOT unlock: when this goroutine
 		// exits, the Go runtime terminates the OS thread so the container's
 		// mount namespace never leaks back to guest-agent.
 		runtime.LockOSThread()
-		defer close(done)
 		defer func() { _ = unix.Close(mntFD) }()
-		if err := unix.Unshare(unix.CLONE_FS); err != nil {
+		if uerr := unix.Unshare(unix.CLONE_FS); uerr != nil {
+			errCh <- fmt.Errorf("unshare CLONE_FS: %w", uerr)
 			return
 		}
-		if err := unix.Setns(mntFD, unix.CLONE_NEWNS); err != nil {
+		if serr := unix.Setns(mntFD, unix.CLONE_NEWNS); serr != nil {
+			errCh <- fmt.Errorf("setns CLONE_NEWNS: %w", serr)
 			return
 		}
 		_ = unix.Unmount("/proc/sys/kernel/random/boot_id", unix.MNT_DETACH)
-		_ = unix.Mount("/dev/shm/.boxe-boot-id", "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, "")
+		if merr := unix.Mount("/dev/shm/.boxe-boot-id", "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, ""); merr != nil {
+			errCh <- fmt.Errorf("mount boot_id: %w", merr)
+			return
+		}
+		errCh <- nil
 	}()
-	<-done
+	return <-errCh
 }

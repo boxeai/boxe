@@ -137,12 +137,13 @@ func NewServer(cfg ServerConfig) *Server {
 	conf := cfg.HTTP2
 	s := &Server{
 		srv: &http.Server{
-			Handler:     cfg.Handler,
-			Protocols:   h2Only(),
-			HTTP2:       &conf,
-			IdleTimeout: cfg.IdleTimeout,
-			ErrorLog:    cfg.ErrorLog,
-			BaseContext: func(net.Listener) context.Context { return ctx },
+			Handler:           cfg.Handler,
+			Protocols:         h2Only(),
+			HTTP2:             &conf,
+			IdleTimeout:       cfg.IdleTimeout,
+			ReadHeaderTimeout: 10 * time.Second,
+			ErrorLog:          cfg.ErrorLog,
+			BaseContext:       func(net.Listener) context.Context { return ctx },
 		},
 		ln: &connListener{conns: make(chan net.Conn), closed: make(chan struct{})},
 	}

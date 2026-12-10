@@ -64,8 +64,15 @@ type KubeTokenReviewer struct {
 	Timeout  time.Duration
 	Now      func() time.Time
 
-	mu    sync.Mutex
-	cache map[[32]byte]cachedToken
+	mu       sync.Mutex
+	cache    map[[32]byte]cachedToken
+	inflight map[[32]byte]*reviewCall
+}
+
+type reviewCall struct {
+	done chan struct{}
+	info TokenInfo
+	err  error
 }
 
 type cachedToken struct {
@@ -115,13 +122,41 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 		k.mu.Unlock()
 		return entry.info, nil
 	}
+	if call, ok := k.inflight[sum]; ok {
+		k.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.info, call.err
+		case <-ctx.Done():
+			return TokenInfo{}, ctx.Err()
+		}
+	}
+	call := &reviewCall{done: make(chan struct{})}
+	if k.inflight == nil {
+		k.inflight = make(map[[32]byte]*reviewCall)
+	}
+	k.inflight[sum] = call
 	k.mu.Unlock()
 
+	info, err := k.reviewUncached(ctx, token, sum, now)
+
+	k.mu.Lock()
+	call.info = info
+	call.err = err
+	delete(k.inflight, sum)
+	close(call.done)
+	k.mu.Unlock()
+	return info, err
+}
+
+func (k *KubeTokenReviewer) reviewUncached(ctx context.Context, token string, sum [32]byte, now time.Time) (TokenInfo, error) {
 	if k.Client == nil {
 		return TokenInfo{}, errors.New("token reviewer client not configured")
 	}
 	aud := k.audience()
-	rctx, cancel := context.WithTimeout(ctx, k.timeout())
+	// Use an independent bounded timeout so one caller's short deadline does not
+	// fail concurrent callers deduplicated on the same rotated token.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), k.timeout())
 	defer cancel()
 
 	res, err := k.Client.AuthenticationV1().TokenReviews().Create(rctx, &authenticationv1.TokenReview{
@@ -140,7 +175,7 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 		}
 		return TokenInfo{}, fmt.Errorf("%w: %s", ErrTokenInvalid, msg)
 	}
-	if len(res.Status.Audiences) > 0 && !slices.Contains(res.Status.Audiences, aud) {
+	if !slices.Contains(res.Status.Audiences, aud) {
 		return TokenInfo{}, fmt.Errorf("%w: token audiences %v do not include %q", ErrTokenInvalid, res.Status.Audiences, aud)
 	}
 	ns, sa, ok := serviceAccountParts(res.Status.User.Username)
@@ -184,8 +219,16 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 			}
 		}
 		if len(k.cache) >= maxTokenCacheEntries {
-			// Bound memory even under churn.
-			clear(k.cache)
+			// Evict a bounded quarter of entries instead of wiping the entire
+			// cache to avoid thundering herds against kube-apiserver.
+			evict := maxTokenCacheEntries / 4
+			for key := range k.cache {
+				delete(k.cache, key)
+				evict--
+				if evict <= 0 {
+					break
+				}
+			}
 		}
 	}
 	k.cache[sum] = cachedToken{info: info, cacheTill: cacheTill}

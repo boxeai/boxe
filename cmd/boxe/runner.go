@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -12,8 +11,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/v1/empty"
@@ -356,30 +358,39 @@ func waitGuestVsockPing(ctx context.Context, udsPath string, timeout time.Durati
 }
 
 func guestVsockPingOnce(ctx context.Context, udsPath string) error {
-	conn, err := firecracker.DialVsock(ctx, udsPath, defaultGuestAgentPort)
+	cli := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
+				return firecracker.DialVsock(dctx, udsPath, defaultGuestAgentPort)
+			},
+			DisableKeepAlives: true,
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vsock/ping", nil)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+	resp, err := cli.Do(req)
+	if err != nil {
+		return err
 	}
-	if _, err := conn.Write([]byte("{\"op\":\"ping\"}\n")); err != nil {
-		return fmt.Errorf("write ping: %w", err)
-	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if err != nil {
 		return fmt.Errorf("read ping response: %w", err)
 	}
-	var resp struct {
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("guest ping HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
 		OK    bool   `json:"ok"`
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(line, &resp); err != nil {
+	if err := json.Unmarshal(body, &out); err != nil {
 		return fmt.Errorf("decode ping response: %w", err)
 	}
-	if !resp.OK {
-		return errors.New("guest ping returned ok=false: " + resp.Error)
+	if !out.OK {
+		return errors.New("guest ping returned ok=false: " + out.Error)
 	}
 	return nil
 }

@@ -25,15 +25,22 @@ func openListeners(netnsPath, tcpAddr, udpAddr string) (net.Listener, net.Packet
 	ch := make(chan result, 1)
 	go func() {
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
+		restored := true
+		defer func() {
+			if restored {
+				runtime.UnlockOSThread()
+			}
+		}()
 
-		origFD, err := unix.Open("/proc/self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		origFD, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			ch <- result{err: fmt.Errorf("open runner netns: %w", err)}
 			return
 		}
 		defer func() {
-			_ = unix.Setns(origFD, unix.CLONE_NEWNET)
+			if err := unix.Setns(origFD, unix.CLONE_NEWNET); err != nil {
+				restored = false
+			}
 			_ = unix.Close(origFD)
 		}()
 

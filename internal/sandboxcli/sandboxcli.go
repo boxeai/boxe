@@ -60,7 +60,7 @@ otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
 get, list and classes take -o text|json.
 
 create writes a boxe Sandbox (sandboxes.boxe.ai) of a
-SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
+SandboxClass, which boxe-controller renders into a Firecracker Anchor Pod.
 classes lists the classes you may use in the namespace (RBAC verb use) and
 the policies each would get. get, list, delete, shell and exec take a boxe
 Sandbox's name; get and list print the status boxe-controller writes.

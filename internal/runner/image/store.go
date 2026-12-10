@@ -149,7 +149,12 @@ func (s *Store) EnsureV1Image(ctx context.Context, img v1.Image) (Entry, error) 
 		return Entry{}, fmt.Errorf("write oci layout blobs: %w", err)
 	}
 
-	inputTar := filepath.Join(s.imagesDir(), ".in-"+hex[:12]+".tar")
+	inFile, err := os.CreateTemp(s.imagesDir(), ".in-"+hex[:12]+"-*.tar")
+	if err != nil {
+		return Entry{}, fmt.Errorf("create temp input tar: %w", err)
+	}
+	inputTar := inFile.Name()
+	_ = inFile.Close()
 	defer func() { _ = os.Remove(inputTar) }()
 	tarBytes, err := packDirToTar(tmpDir, inputTar)
 	if err != nil {
