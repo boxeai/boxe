@@ -31,7 +31,7 @@
 # Envoy's access log emits the extproc_unavailable decision event.
 #
 # The MITM CA: cert-manager issues its root and intermediate (boxe-ca.yaml)
-# and the boxe-ca-publish CronJob publishes the root as ClusterTrustBundle
+# and the boxe-ca-publish Deployment publishes the root as ClusterTrustBundle
 # boxe.ai:egress-mitm:primary, signer boxe.ai/egress-mitm, which every
 # Guest's trust bundle is made from. The certminter container mounts the
 # intermediate's Secret boxe-egress-mitm-ca-intermediate as files, re-reads

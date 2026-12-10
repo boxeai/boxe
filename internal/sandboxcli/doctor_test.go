@@ -266,16 +266,16 @@ func TestDoctorChecks(t *testing.T) {
 			arrange: func(t *testing.T, w *world) {
 				must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, "boxe-identity", metav1.DeleteOptions{}))
 			},
-			finding: "4 of 5 Deployments available: boxe-identity not installed", fix: "helm upgrade --install boxe"},
+			finding: "5 of 6 Deployments available: boxe-identity not installed", fix: "helm upgrade --install boxe"},
 		{name: "component short of replicas", check: "components", status: CheckFail,
 			arrange: setDeployment("boxe-egress", 2, 1),
-			finding: "4 of 5 Deployments available: boxe-egress has 1 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
+			finding: "5 of 6 Deployments available: boxe-egress has 1 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
 		{name: "component scaled to zero", check: "components", status: CheckFail,
 			arrange: setDeployment("boxe-controller", 0, 0),
 			finding: "boxe-controller has 0 of 0 replicas available", fix: "kubectl -n boxe-system describe"},
 		{name: "components refused", check: "components", status: CheckUnknown,
 			arrange: forbidKube("list", "deployments"), finding: "cannot list deployments.apps in boxe-system: Forbidden"},
-		{name: "default 3-component install without add-ons", check: "components", status: CheckOK,
+		{name: "default 4-component install without add-ons", check: "components", status: CheckOK,
 			arrange: func(t *testing.T, w *world) {
 				setSettings(map[string]string{
 					installsettings.KeyTrustDomain:           testTD,
@@ -286,7 +286,7 @@ func TestDoctorChecks(t *testing.T) {
 					must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, opt, metav1.DeleteOptions{}))
 				}
 			},
-			finding: "3 of 3 Deployments available"},
+			finding: "4 of 4 Deployments available"},
 		{name: "installed optional identity add-on unhealthy", check: "components", status: CheckFail,
 			arrange: func(t *testing.T, w *world) {
 				setSettings(map[string]string{
@@ -297,7 +297,7 @@ func TestDoctorChecks(t *testing.T) {
 				must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, "boxe-credprovider-aws", metav1.DeleteOptions{}))
 				setDeployment("boxe-identity", 2, 0)(t, w)
 			},
-			finding: "3 of 4 Deployments available: boxe-identity has 0 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
+			finding: "4 of 5 Deployments available: boxe-identity has 0 of 2 replicas available", fix: "kubectl -n boxe-system describe"},
 
 		{name: "runtime class missing", check: "runtime-classes", status: CheckFail,
 			arrange: setSettings(map[string]string{installsettings.KeyTrustDomain: testTD, installsettings.KeySandboxRuntimeClasses: "kata-qemu,kata-clh"}),
@@ -327,7 +327,7 @@ func TestDoctorChecks(t *testing.T) {
 
 		{name: "guest trust bundle missing", check: "trust-bundles", status: CheckFail,
 			arrange: deleteBundle(bundleGuestTrust),
-			finding: "ClusterTrustBundle boxe.ai:guest-trust:primary does not exist", fix: "cronjob/boxe-ca-publish"},
+			finding: "ClusterTrustBundle boxe.ai:guest-trust:primary does not exist", fix: "deployment/boxe-ca-publish"},
 		{name: "public roots missing", check: "trust-bundles", status: CheckFail,
 			arrange: deleteBundle(publicRoots),
 			finding: "no ClusterTrustBundle of signer boxe.ai/public-roots", fix: "hack/public-roots.sh"},
@@ -456,7 +456,7 @@ func TestDoctorText(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ok       api               sandboxes, sandboxclasses and egresspolicies are served at boxe.ai/v1alpha1\n",
-		"fail     components        4 of 5 Deployments available: boxe-egress has 0 of 2 replicas available\n" +
+		"fail     components        5 of 6 Deployments available: boxe-egress has 0 of 2 replicas available\n" +
 			"                           fix: read why its pods are not Ready: kubectl -n boxe-system describe deployment,pods (docs/guides/operations.md)\n",
 		"unknown  sandbox-nodes     cannot list nodes: Forbidden: ",
 		"ok       egress-policies   1 of 1 EgressPolicies in research Accepted\n",

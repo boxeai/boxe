@@ -87,8 +87,9 @@ credproviderAws:
 # self-signed root, which it renews keeping the key, and from it an
 # intermediate, which it renews with a new key. Signers hold only the
 # intermediate; verifiers trust only the root, so a renewal needs no new
-# trust. The boxe-ca-publish CronJob publishes the roots as
-# ClusterTrustBundles. See docs/guides/operations.md#rotation.
+# trust. The boxe-ca-publish Deployment watches the intermediates and
+# public roots and publishes the roots as ClusterTrustBundles. See
+# docs/guides/operations.md#rotation.
 ca:
   # Each root: ten years, renewed a year before it expires.
   rootDuration: 87600h
@@ -97,5 +98,3 @@ ca:
   # certificate outlives the intermediate that signs it.
   intermediateDuration: 720h
   intermediateRenewBefore: 240h
-  # How often the publisher runs (cron).
-  publishSchedule: "* * * * *"
