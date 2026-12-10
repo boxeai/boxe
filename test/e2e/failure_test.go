@@ -47,6 +47,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -472,31 +473,70 @@ func (s *fmSuite) blockBoth(t *testing.T, node string, ips []string) (time.Time,
 	return s.blockRules(t, node, ips, true)
 }
 
+func fmAPIEndpoints(t *testing.T) (ips, ports []string) {
+	t.Helper()
+	rawIPs := strings.Fields(dlKubectl(t, "-n", "default", "get", "endpointslice", "-l", "kubernetes.io/service-name=kubernetes",
+		"-o", "jsonpath={.items[*].endpoints[*].addresses[*]}"))
+	seenIP := map[string]bool{}
+	for _, ip := range rawIPs {
+		if a, err := netip.ParseAddr(ip); err == nil && a.Is4() && !seenIP[ip] {
+			seenIP[ip] = true
+			ips = append(ips, ip)
+		}
+	}
+	rawPorts := strings.Fields(dlKubectl(t, "-n", "default", "get", "endpointslice", "-l", "kubernetes.io/service-name=kubernetes",
+		"-o", "jsonpath={.items[*].ports[*].port}"))
+	seenPort := map[string]bool{}
+	for _, p := range rawPorts {
+		if !seenPort[p] {
+			seenPort[p] = true
+			ports = append(ports, p)
+		}
+	}
+	if len(ips) == 0 || len(ports) == 0 {
+		t.Fatalf("no IPv4 API endpoints found in default/kubernetes EndpointSlices (ips=%v ports=%v)", rawIPs, rawPorts)
+	}
+	return ips, ports
+}
+
 func (s *fmSuite) blockRules(t *testing.T, node string, ips []string, both bool) (time.Time, func() (time.Time, string)) {
 	t.Helper()
-	hook, match := "output", fmt.Sprintf("ip daddr %s tcp dport 443", s.apiIP)
+	epIPs, epPorts := fmAPIEndpoints(t)
+	hook, src := "output", ""
 	if len(ips) > 0 {
-		hook, match = "prerouting", fmt.Sprintf("ip saddr { %s } ip daddr %s tcp dport 443", strings.Join(ips, ", "), s.apiIP)
+		hook = "prerouting"
+		src = fmt.Sprintf("ip saddr { %s } ", strings.Join(ips, ", "))
 	}
-	rule := match + " counter drop"
-	script := fmt.Sprintf("nft add table ip %[1]s && nft add chain ip %[1]s c '{ type filter hook %[2]s priority -300; policy accept; }' && nft add rule ip %[1]s c %[3]s",
-		fmTable, hook, rule)
+	// Drop both the Service ClusterIP (pre-DNAT, kube-proxy) and the API
+	// server's backing endpoint IP:port (post-DNAT: Cilium kubeProxyReplacement
+	// translates 10.96.0.1:443 -> <control-plane-IP>:6443 before host nftables
+	// prerouting runs).
+	rules := []string{
+		fmt.Sprintf("%sip daddr %s tcp dport 443 counter drop", src, s.apiIP),
+		fmt.Sprintf("%sip daddr { %s } tcp dport { %s } counter drop", src, strings.Join(epIPs, ", "), strings.Join(epPorts, ", ")),
+	}
+	cmds := []string{
+		fmt.Sprintf("nft add table ip %s", fmTable),
+		fmt.Sprintf("nft add chain ip %s c '{ type filter hook %s priority -300; policy accept; }'", fmTable, hook),
+	}
+	for _, r := range rules {
+		cmds = append(cmds, fmt.Sprintf("nft add rule ip %s c %s", fmTable, r))
+	}
+	desc := strings.Join(rules, "; ")
 	if both {
 		if len(ips) == 0 {
 			t.Fatal("blockBoth needs pod addresses")
 		}
-		ports := strings.Fields(dlKubectl(t, "-n", "default", "get", "endpointslice", "-l", "kubernetes.io/service-name=kubernetes",
-			"-o", "jsonpath={.items[*].ports[*].port}"))
-		if len(ports) == 0 {
-			t.Fatal("no API endpoint port")
-		}
-		back := fmt.Sprintf("ip daddr { %s } tcp sport { %s } counter drop", strings.Join(ips, ", "), strings.Join(ports, ", "))
-		script += fmt.Sprintf(" && nft add chain ip %[1]s back '{ type filter hook output priority -300; policy accept; }' && nft add rule ip %[1]s back %[2]s", fmTable, back)
-		rule += "; and " + back
+		back := fmt.Sprintf("ip daddr { %s } tcp sport { %s } counter drop", strings.Join(ips, ", "), strings.Join(epPorts, ", "))
+		cmds = append(cmds,
+			fmt.Sprintf("nft add chain ip %s back '{ type filter hook output priority -300; policy accept; }'", fmTable),
+			fmt.Sprintf("nft add rule ip %s back %s", fmTable, back),
+		)
+		desc += "; and " + back
 	}
-	s.mustOnNode(t, node, script)
+	s.mustOnNode(t, node, strings.Join(cmds, " && "))
 	at := time.Now()
-	t.Logf("API blocked on %s for %v: %s", node, ips, rule)
+	t.Logf("API blocked on %s for %v: %s", node, ips, desc)
 	lift := func() (time.Time, string) {
 		counter, _ := s.onNode(node, "nft list table ip "+fmTable+" | grep -o 'packets [0-9]* bytes [0-9]*' | paste -sd' ' -")
 		lifting := time.Now()
@@ -702,8 +742,8 @@ k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIA
 	s.measureOffset(t)
 
 	t.Run("egress-gateway-down", func(t *testing.T) { s.egressDown(t, podUID) })
-	t.Run("ext_proc-down", func(t *testing.T) { s.componentKilled(t, podUID, "extproc", fmTLS) })
-	t.Run("certificate-minter-down", func(t *testing.T) { s.componentKilled(t, podUID, "certminter", fmFresh) })
+	t.Run("ext_proc-down", func(t *testing.T) { s.componentKilled(t, "extproc", fmTLS) })
+	t.Run("certificate-minter-down", func(t *testing.T) { s.componentKilled(t, "certminter", fmFresh) })
 	t.Run("credential-provider-down", func(t *testing.T) { s.providerDown(t, podUID) })
 	t.Run("api-unreachable", func(t *testing.T) { s.apiUnreachable(t, podUID) })
 	t.Run("policy-host-added-keeps-held-streams", func(t *testing.T) { s.policyAdded(t) })
@@ -734,7 +774,7 @@ func (s *fmSuite) egressDown(t *testing.T, podUID string) {
 
 // componentKilled kills container in every boxe-egress pod twice, so the
 // second restart waits out the kubelet's back-off.
-func (s *fmSuite) componentKilled(t *testing.T, podUID, container, check string) {
+func (s *fmSuite) componentKilled(t *testing.T, container, check string) {
 	pods := dlPods(t, "app.kubernetes.io/name=boxe-egress")
 	s.healthy(t, 2*time.Minute, check, fmTLS)
 	for _, p := range pods {
@@ -742,7 +782,6 @@ func (s *fmSuite) componentKilled(t *testing.T, podUID, container, check string)
 	}
 	waitReadyAll(t, pods, container)
 	w := s.watch(10*time.Minute, "0.5", check, fmTLS)
-	since := time.Now()
 	for _, p := range pods {
 		fmKill(t, p, container)
 	}
@@ -761,14 +800,13 @@ func (s *fmSuite) componentKilled(t *testing.T, podUID, container, check string)
 	s.healthy(t, 2*time.Minute, check)
 	ticks := w.stop()
 	guest := expectFailed(t, ticks, check, down.Add(time.Second), returned.Add(-time.Second))
-	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
 	switch container {
 	case "extproc":
-		if evs["deny extproc_unavailable"] == 0 {
-			t.Errorf("no extproc_unavailable event naming fm-a: %v", evs)
-		}
+		// extproc owns :8443 in front of loopback Envoy :8444, so killing it
+		// closes :8443 directly and boxe-forwarder fails closed on new
+		// connections without reaching Envoy's ext_proc filter.
 		s.result("`ext_proc` down", "`extproc` killed in both `boxe-egress` pods, twice (the kubelet's restart back-off keeps it away)",
-			"new connections reset (CONNECT 503): "+guest+"; events "+fmCount(evs),
+			"new connections refused (front-end :8443 down): "+guest,
 			recovery(t, ticks, check, returned)+" after the first restarted `extproc` started"+fmt.Sprintf(" (Ready %.1f s after it started)", ready.Sub(returned).Seconds()))
 	case "certminter":
 		known := fmDescribe(fmWindow(ticks, fmTLS, down.Add(time.Second), returned.Add(-time.Second)))

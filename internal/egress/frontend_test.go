@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -199,7 +200,12 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 	t.Cleanup(cancel)
 	go envoyAcker(ctx, tables)
 
-	tracker := &StreamTracker{TrustDomain: td, Cluster: w.cluster, Policies: w.policies, Clock: clk}
+	narrowBuf := &bytes.Buffer{}
+	var narrowMu sync.Mutex
+	tracker := &StreamTracker{
+		TrustDomain: td, Cluster: w.cluster, Policies: w.policies, Clock: clk,
+		Log: slog.New(slog.NewJSONHandler(&lockedWriter{mu: &narrowMu, w: narrowBuf}, nil)),
+	}
 	t.Cleanup(tracker.Close)
 
 	evBuf := &bytes.Buffer{}
@@ -321,7 +327,116 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("open CONNECT stream was not cancelled on policy narrowing")
 	}
+	narrowMu.Lock()
+	narrowLogs := narrowBuf.String()
+	narrowMu.Unlock()
+	if !strings.Contains(narrowLogs, "egress policy narrowed") || !strings.Contains(narrowLogs, `"reason":"policy_narrowed"`) {
+		t.Fatalf("expected narrowing log line, got:\n%s", narrowLogs)
+	}
 	_ = pw.Close()
+}
+
+func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
+	_, cert := makeFrontendPKI(t)
+	w := newWorld(t)
+	w.cluster.pods["research/build-7"].Status.PodIP = "127.0.0.1"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	dnsBuf := &bytes.Buffer{}
+	var dnsMu sync.Mutex
+	dnsEvents := &dnsrelay.Events{
+		W:        &lockedWriter{mu: &dnsMu, w: dnsBuf},
+		Instance: "boxe-egress-0",
+		Now:      func() time.Time { return now },
+	}
+	dns := dnsrelay.New(dnsrelay.Config{Policies: w.policies, Events: dnsEvents})
+
+	fe, err := NewFrontend(FrontendConfig{
+		ServerTLS:         &tls.Config{Certificates: []tls.Certificate{cert}},
+		Auth:              w.auth(),
+		DNS:               dns,
+		DNSRequestsPerSec: 0.001,
+		DNSRequestsBurst:  2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = fe.Serve(ctx, feLn) }()
+
+	raw, err := net.Dial("tcp4", feLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := tls.Client(raw, &tls.Config{
+		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{h2conn.ALPN},
+		InsecureSkipVerify: true, //nolint:gosec // unit test
+	})
+	if err := tc.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	cc, err := h2conn.NewClient(http.HTTP2Config{}).NewClientConn(tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cc.Close() })
+
+	qb := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 0x1234, RecursionDesired: true})
+	_ = qb.StartQuestions()
+	_ = qb.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("blocked.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	qRaw, _ := qb.Finish()
+
+	sendDNS := func() *http.Response {
+		t.Helper()
+		resp, err := cc.RoundTrip(&http.Request{
+			Method: http.MethodPost,
+			URL:    &url.URL{Scheme: "https", Host: feLn.Addr().String(), Path: "/dns-query"},
+			Header: http.Header{
+				"Content-Type":         {"application/dns-message"},
+				"Authorization":        {"Bearer " + validToken},
+				"X-Boxe-DNS-Transport": {"udp"},
+			},
+			Body:          io.NopCloser(bytes.NewReader(qRaw)),
+			ContentLength: int64(len(qRaw)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	for i := range 2 {
+		if resp := sendDNS(); resp.StatusCode != http.StatusOK {
+			t.Fatalf("query %d: status=%d, want 200", i, resp.StatusCode)
+		}
+	}
+	limited := sendDNS()
+	if limited.StatusCode != http.StatusTooManyRequests || limited.Header.Get(DenyReasonHeader) != string(ReasonRateLimited) {
+		t.Fatalf("rate-limited query: status=%d reason=%q, want 429 %q", limited.StatusCode, limited.Header.Get(DenyReasonHeader), ReasonRateLimited)
+	}
+
+	dnsMu.Lock()
+	lines := strings.Split(strings.TrimSpace(dnsBuf.String()), "\n")
+	dnsMu.Unlock()
+	if len(lines) != 3 {
+		t.Fatalf("got %d DNS decision events, want 3:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	var last dnsrelay.Event
+	if err := json.Unmarshal([]byte(lines[2]), &last); err != nil {
+		t.Fatalf("unmarshal rate-limited event: %v (%s)", err, lines[2])
+	}
+	if last.Component != "dns-relay" || last.Stage != "dns" || last.Decision != "deny" ||
+		last.Reason != dnsrelay.ReasonRateLimited || last.DNS.RCode != "SERVFAIL" || last.DNS.Transport != "udp" ||
+		last.Sandbox == nil || last.Sandbox.PodUID != "pod-uid" {
+		t.Fatalf("unexpected rate-limited DNS event: %+v", last)
+	}
 }
 
 // TestFrontendConnectClosesWithoutClientHalfClose verifies that when loopback

@@ -205,7 +205,7 @@ spec: {containers: [{name: main, image: x}]}
 	})
 
 	// Four running Guests, created together (cold starts in parallel).
-	scMust(t, "", scBox("sc-nr", "{className: sc-nonroot, ports: [8080], args: [sleep, infinity]}"), "create", "-f", "-")
+	scMust(t, "", scBox("sc-nr", "{className: sc-nonroot, args: [sleep, infinity]}"), "create", "-f", "-")
 	scMust(t, "", scBox("sc-id", "{className: sc-uid, args: [sleep, infinity]}"), "create", "-f", "-")
 	scMust(t, "", scBox("sc-r", "{className: sc-root, args: [sleep, infinity]}"), "create", "-f", "-")
 	scMust(t, "", scBox("sc-d", "{className: sc-docker}"), "create", "-f", "-")
@@ -228,8 +228,8 @@ spec: {containers: [{name: main, image: x}]}
 		// The rendered pod: Kata, no token, the class label, the trust
 		// bundle.
 		got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o",
-			`jsonpath={.spec.runtimeClassName} {.spec.automountServiceAccountToken} {.metadata.labels.boxe\.dev/class} {.metadata.labels.boxe\.dev/profile} {.spec.containers[0].ports[0].containerPort}`))
-		if got != "kata-qemu false sc-nonroot sc-e2e 8080" {
+			`jsonpath={.spec.runtimeClassName} {.spec.automountServiceAccountToken} {.metadata.labels.boxe\.dev/class} {.metadata.labels.boxe\.dev/profile}`))
+		if got != "kata-qemu false sc-nonroot sc-e2e" {
 			t.Errorf("pod %q", got)
 		}
 		if out, _ := scExec(pod, "sh", "-c", "ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1; test -s \"$SSL_CERT_FILE\" && echo trust-ok"); !strings.Contains(out, "trust-ok") || strings.Contains(out, "token") {

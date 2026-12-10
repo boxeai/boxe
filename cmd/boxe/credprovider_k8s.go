@@ -71,6 +71,7 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
+	go src.Watch(ctx)
 	// Read once, as Agent Substrate's provider does: an edit applies after
 	// a restart. A policy that does not parse stops the provider (fail
 	// closed); a missing one grants nothing (default deny).

@@ -768,8 +768,10 @@ func (s *gateSecrets) caSecret(name string, data map[string][]byte) {
 func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 	t.Helper()
 	s := newGateSecrets()
-	// The Guest's trust bundle: public roots and the MITM root (allowed).
-	for _, ctb := range []string{"boxe.dev:public-roots:mozilla", "boxe.dev:egress-mitm:primary"} {
+	// The Guest's trust bundles: public roots, the MITM root, and the
+	// component-identity root (mounted by boxe-forwarder to verify
+	// boxe-egress; public CA certificates, allowed).
+	for _, ctb := range []string{"boxe.dev:public-roots:mozilla", "boxe.dev:egress-mitm:primary", "boxe.dev:component-identity:primary"} {
 		b := []byte(e.mustKubectl("get", "clustertrustbundle", ctb, "-o", "jsonpath={.spec.trustBundle}"))
 		for {
 			var blk *pem.Block

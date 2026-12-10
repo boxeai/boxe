@@ -238,7 +238,11 @@ func (t *StreamTracker) cancelAllLocked(uid string, tp *trackedPod, reason strin
 	for _, cancel := range tp.streams {
 		cancel()
 	}
-	t.log().Warn("reset open CONNECT streams immediately", "pod", tp.namespace+"/"+tp.podName, "pod_uid", uid, "count", n, "reason", reason)
+	msg := "reset open CONNECT streams immediately"
+	if reason == "policy_narrowed" {
+		msg = "egress policy narrowed; resetting open CONNECT streams"
+	}
+	t.log().Warn(msg, "pod", tp.namespace+"/"+tp.podName, "pod_uid", uid, "count", n, "reason", reason)
 	if t.Metrics != nil {
 		t.Metrics.Resets.WithLabelValues(reason).Add(float64(n))
 	}

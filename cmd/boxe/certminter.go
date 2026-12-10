@@ -59,6 +59,7 @@ func runCertminter(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
+	go src.Watch(ctx)
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))))
 	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: &certminter.Minter{CA: ca}, Log: log})
 	lis, err := net.Listen("tcp", *listen)

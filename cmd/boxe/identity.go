@@ -157,6 +157,7 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
+	go src.Watch(ctx)
 
 	servingCert := &identity.ServingCertificate{Dir: *issuerTLS, Host: issuerURL.Hostname()}
 	if err := servingCert.Reload(); err != nil {

@@ -1,6 +1,8 @@
 package tlsconfig
 
 import (
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -11,12 +13,14 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -468,4 +472,96 @@ func TestSourceCertificateAndRoots(t *testing.T) {
 	if _, err := ca.Root.Verify(x509.VerifyOptions{Roots: c.src.Roots()}); err != nil {
 		t.Fatalf("roots: %v", err)
 	}
+}
+
+func TestWatchProactiveReload(t *testing.T) {
+	ca := newCA(t, "ca")
+	dir := t.TempDir()
+	certPath, keyPath, ctPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca.pem")
+	kp1 := issueFor(t, ca, idA)
+	writeAtomic(t, certPath, kp1.certPEM)
+	writeAtomic(t, keyPath, kp1.keyPEM)
+	writeAtomic(t, ctPath, bundle(ca))
+
+	var logMu sync.Mutex
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&syncWriter{mu: &logMu, w: &logBuf}, nil))
+	rotated := make(chan string, 4)
+
+	src, err := NewSource(certPath, keyPath, ctPath,
+		WithRefreshInterval(20*time.Millisecond),
+		WithOnRotate(func(leaf *x509.Certificate) {
+			serial := leaf.SerialNumber.Text(16)
+			logger.Info("component certificate loaded", "serial", serial)
+			rotated <- serial
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstSerial := <-rotated
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		src.Watch(ctx)
+	}()
+
+	// Swap tls.crt and tls.key on disk without making any TLS handshake.
+	kp2 := issueFor(t, ca, idA)
+	c2, err := tls.X509KeyPair(kp2.certPEM, kp2.keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSerial := c2.Leaf.SerialNumber.Text(16)
+	if wantSerial == firstSerial {
+		t.Fatal("expected distinct serial for reissued certificate")
+	}
+	writeAtomic(t, certPath, kp2.certPEM)
+	writeAtomic(t, keyPath, kp2.keyPEM)
+
+	select {
+	case got := <-rotated:
+		if got != wantSerial {
+			t.Fatalf("rotated serial = %s, want %s", got, wantSerial)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Watch to proactively reload rotated certificate")
+	}
+
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(logs, "component certificate loaded") || !strings.Contains(logs, wantSerial) {
+		t.Fatalf("expected proactive load log with serial %s, got:\n%s", wantSerial, logs)
+	}
+	if got := src.Leaf().SerialNumber.Text(16); got != wantSerial {
+		t.Fatalf("Source.Leaf() serial = %s, want %s", got, wantSerial)
+	}
+
+	// Corrupt rewrite keeps the previous valid certificate.
+	writeAtomic(t, certPath, []byte("corrupt"))
+	time.Sleep(60 * time.Millisecond)
+	if got := src.Leaf().SerialNumber.Text(16); got != wantSerial {
+		t.Fatalf("corrupt file replaced good certificate: serial = %s, want %s", got, wantSerial)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not stop after context cancellation")
+	}
+}
+
+type syncWriter struct {
+	mu *sync.Mutex
+	w  *bytes.Buffer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
 }

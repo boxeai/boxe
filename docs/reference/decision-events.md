@@ -58,7 +58,7 @@ Keys are `snake_case`; empty fields are omitted. Untrusted strings (`destination
 
 ### `dns-relay` (`dns`)
 
-`name_covered` (allow, forwards upstream); denies: `name_not_covered` / `no_egress_policy` / `policy_rejected` (`NXDOMAIN`), `policy_unknown` (`SERVFAIL`), `query_refused` (`REFUSED`), `query_malformed` (`FORMERR`).
+`name_covered` (allow, forwards upstream); denies: `name_not_covered` / `no_egress_policy` / `policy_rejected` (`NXDOMAIN`), `policy_unknown` / `rate_limited` (`SERVFAIL`), `query_refused` (`REFUSED`), `query_malformed` (`FORMERR`).
 
 ### Credential failures
 

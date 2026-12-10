@@ -37,13 +37,15 @@ const (
 
 // Default DoS / concurrency limits on :8443.
 const (
-	DefaultMaxConnsPerIP       = 16
-	DefaultMaxConnsPerPod      = 8
-	DefaultMaxStreamsPerPod    = 100
-	DefaultRequestsPerSecPod   = 200.0
-	DefaultRequestsBurstPod    = 400
-	DefaultHandshakeTimeout    = 10 * time.Second
-	DefaultUpstreamDialTimeout = 5 * time.Second
+	DefaultMaxConnsPerIP        = 16
+	DefaultMaxConnsPerPod       = 8
+	DefaultMaxStreamsPerPod     = 100
+	DefaultRequestsPerSecPod    = 200.0
+	DefaultRequestsBurstPod     = 400
+	DefaultDNSRequestsPerSecPod = 1000.0
+	DefaultDNSRequestsBurstPod  = 3000
+	DefaultHandshakeTimeout     = 10 * time.Second
+	DefaultUpstreamDialTimeout  = 5 * time.Second
 )
 
 // FrontendConfig configures boxe-extproc's :8443 front-end listener.
@@ -66,13 +68,15 @@ type FrontendConfig struct {
 	Tracker *StreamTracker
 	Log     *slog.Logger
 
-	TableWait        time.Duration
-	HandshakeTimeout time.Duration
-	MaxConnsPerIP    int
-	MaxConnsPerPod   int
-	MaxStreamsPerPod int
-	RequestsPerSec   float64
-	RequestsBurst    int
+	TableWait         time.Duration
+	HandshakeTimeout  time.Duration
+	MaxConnsPerIP     int
+	MaxConnsPerPod    int
+	MaxStreamsPerPod  int
+	RequestsPerSec    float64
+	RequestsBurst     int
+	DNSRequestsPerSec float64
+	DNSRequestsBurst  int
 }
 
 // Frontend terminates TLS 1.3 + HTTP/2 from Sandbox boxe-forwarder sidecars on
@@ -128,6 +132,12 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 	if cfg.RequestsBurst <= 0 {
 		cfg.RequestsBurst = DefaultRequestsBurstPod
 	}
+	if cfg.DNSRequestsPerSec <= 0 {
+		cfg.DNSRequestsPerSec = DefaultDNSRequestsPerSecPod
+	}
+	if cfg.DNSRequestsBurst <= 0 {
+		cfg.DNSRequestsBurst = DefaultDNSRequestsBurstPod
+	}
 	var tlsCfg *tls.Config
 	if cfg.EnvoyTLS != nil {
 		tlsCfg = cfg.EnvoyTLS.Clone()
@@ -142,7 +152,7 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 			SendPingTimeout: 30 * time.Second,
 			PingTimeout:     15 * time.Second,
 		}),
-		limiter: newFrontendLimiter(cfg.MaxConnsPerIP, cfg.MaxConnsPerPod, cfg.MaxStreamsPerPod, cfg.RequestsPerSec, cfg.RequestsBurst),
+		limiter: newFrontendLimiter(cfg.MaxConnsPerIP, cfg.MaxConnsPerPod, cfg.MaxStreamsPerPod, cfg.RequestsPerSec, cfg.RequestsBurst, cfg.DNSRequestsPerSec, cfg.DNSRequestsBurst),
 	}, nil
 }
 
@@ -219,13 +229,19 @@ func (f *Frontend) handleDNS(w http.ResponseWriter, r *http.Request) {
 		writeDeny(w, ref.Status, ref.Reason)
 		return
 	}
+	transport := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Boxe-DNS-Transport")))
+	if transport != "tcp" {
+		transport = "udp"
+	}
 	podUID := string(as.Binding.PodUID)
-	if !f.limiter.allowRate(podUID) {
+	if !f.limiter.allowDNSRate(podUID) {
+		f.cfg.DNS.RecordRateLimited(as.Binding, transport)
 		writeDeny(w, http.StatusTooManyRequests, ReasonRateLimited)
 		return
 	}
 	releaseConn, ok := f.limiter.acquirePodConn(podUID, r.RemoteAddr)
 	if !ok {
+		f.cfg.DNS.RecordRateLimited(as.Binding, transport)
 		writeDeny(w, http.StatusTooManyRequests, ReasonRateLimited)
 		return
 	}
@@ -239,10 +255,6 @@ func (f *Frontend) handleDNS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeDeny(w, http.StatusBadRequest, ReasonRequestMalformed)
 		return
-	}
-	transport := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Boxe-DNS-Transport")))
-	if transport != "tcp" {
-		transport = "udp"
 	}
 	ans := f.cfg.DNS.Handle(r.Context(), as.Binding, raw, transport)
 	if len(ans) == 0 {
@@ -575,6 +587,8 @@ type frontendLimiter struct {
 	maxStreamsPerPod int
 	rps              rate.Limit
 	burst            int
+	dnsRPS           rate.Limit
+	dnsBurst         int
 
 	mu      sync.Mutex
 	ipConns map[netip.Addr]int
@@ -582,18 +596,21 @@ type frontendLimiter struct {
 }
 
 type podLimit struct {
-	conns   map[string]int // remoteAddr -> active request count on that conn
-	streams int
-	limiter *rate.Limiter
+	conns      map[string]int // remoteAddr -> active request count on that conn
+	streams    int
+	limiter    *rate.Limiter
+	dnsLimiter *rate.Limiter
 }
 
-func newFrontendLimiter(maxIP, maxPodConns, maxPodStreams int, rps float64, burst int) *frontendLimiter {
+func newFrontendLimiter(maxIP, maxPodConns, maxPodStreams int, rps float64, burst int, dnsRPS float64, dnsBurst int) *frontendLimiter {
 	return &frontendLimiter{
 		maxConnsPerIP:    maxIP,
 		maxConnsPerPod:   maxPodConns,
 		maxStreamsPerPod: maxPodStreams,
 		rps:              rate.Limit(rps),
 		burst:            burst,
+		dnsRPS:           rate.Limit(dnsRPS),
+		dnsBurst:         dnsBurst,
 		ipConns:          map[netip.Addr]int{},
 		pods:             map[string]*podLimit{},
 	}
@@ -623,8 +640,9 @@ func (l *frontendLimiter) podLocked(podUID string) *podLimit {
 	p, ok := l.pods[podUID]
 	if !ok {
 		p = &podLimit{
-			conns:   map[string]int{},
-			limiter: rate.NewLimiter(l.rps, l.burst),
+			conns:      map[string]int{},
+			limiter:    rate.NewLimiter(l.rps, l.burst),
+			dnsLimiter: rate.NewLimiter(l.dnsRPS, l.dnsBurst),
 		}
 		l.pods[podUID] = p
 	}
@@ -634,6 +652,13 @@ func (l *frontendLimiter) podLocked(podUID string) *podLimit {
 func (l *frontendLimiter) allowRate(podUID string) bool {
 	l.mu.Lock()
 	lim := l.podLocked(podUID).limiter
+	l.mu.Unlock()
+	return lim.Allow()
+}
+
+func (l *frontendLimiter) allowDNSRate(podUID string) bool {
+	l.mu.Lock()
+	lim := l.podLocked(podUID).dnsLimiter
 	l.mu.Unlock()
 	return lim.Allow()
 }

@@ -50,8 +50,17 @@ package e2e
 
 import (
 	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -67,9 +76,10 @@ const (
 	pinOwnSA = "boxe-credprovider-k8s"
 	// pinOtherSA is the second service account in boxe-system a provider
 	// runs as, and the second selection pins.
-	pinOtherSA  = "boxe-e2e-pin-provider"
-	pinProvider = "deploy/boxe-credprovider-k8s"
-	pinRefusal  = "credential not applied; request refused"
+	pinOtherSA     = "boxe-e2e-pin-provider"
+	pinOtherSecret = pinOtherSA + "-id"
+	pinProvider    = "deploy/boxe-credprovider-k8s"
+	pinRefusal     = "credential not applied; request refused"
 	// pinCleanupRoom is the time kept for the cleanup: the provider's
 	// rollout, a helm-deploy.sh run, the gateway's rollout and its pin
 	// check.
@@ -206,10 +216,103 @@ func pinRestartGateway() error {
 	return nil
 }
 
-// pinRunProviderAs runs boxe-credprovider-k8s under service account sa and
-// waits until every pod left runs under it.
+// pinEnsureOtherIDSecret mints a component certificate for pinOtherSA signed
+// directly by the cluster's boxe-component-ca-intermediate Secret and writes it
+// to Secret pinOtherSecret in boxe-system. Signing directly in the test avoids
+// creating a cert-manager Certificate referencing boxe-component-ca-intermediate
+// (which boxe-ca-issuer-guard restricts to the installed components).
+func pinEnsureOtherIDSecret(t *testing.T, td string) {
+	t.Helper()
+	var raw map[string]string
+	if err := json.Unmarshal([]byte(dlKubectl(t, "-n", dlInstallNS, "get", "secret", "boxe-component-ca-intermediate", "-o", "jsonpath={.data}")), &raw); err != nil {
+		t.Fatalf("reading boxe-component-ca-intermediate Secret: %v", err)
+	}
+	caCertPEM, err := base64.StdEncoding.DecodeString(raw["tls.crt"])
+	if err != nil {
+		t.Fatalf("decoding intermediate tls.crt: %v", err)
+	}
+	caKeyPEM, err := base64.StdEncoding.DecodeString(raw["tls.key"])
+	if err != nil {
+		t.Fatalf("decoding intermediate tls.key: %v", err)
+	}
+	caPair, err := tls.X509KeyPair(caCertPEM, caKeyPEM)
+	if err != nil {
+		t.Fatalf("parsing intermediate key pair: %v", err)
+	}
+	caLeaf := caPair.Leaf
+	if caLeaf == nil {
+		caLeaf, err = x509.ParseCertificate(caPair.Certificate[0])
+		if err != nil {
+			t.Fatalf("parsing intermediate leaf: %v", err)
+		}
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generating leaf key: %v", err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		t.Fatalf("generating serial: %v", err)
+	}
+	notAfter := time.Now().Add(2 * time.Hour)
+	if notAfter.After(caLeaf.NotAfter) {
+		notAfter = caLeaf.NotAfter
+	}
+	u, err := url.Parse("spiffe://" + td + "/ns/" + dlInstallNS + "/sa/" + pinOtherSA)
+	if err != nil {
+		t.Fatalf("parsing SPIFFE URI: %v", err)
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber:          serial,
+		NotBefore:             time.Now().Add(-5 * time.Minute),
+		NotAfter:              notAfter,
+		URIs:                  []*url.URL{u},
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+	}, caLeaf, &leafKey.PublicKey, caPair.PrivateKey)
+	if err != nil {
+		t.Fatalf("signing %s leaf certificate: %v", pinOtherSA, err)
+	}
+	chainPEM := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), caCertPEM...)
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatalf("marshaling leaf key: %v", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+
+	secObj := map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Secret",
+		"type":       "kubernetes.io/tls",
+		"metadata":   map[string]any{"name": pinOtherSecret, "namespace": dlInstallNS},
+		"data": map[string]string{
+			"tls.crt": base64.StdEncoding.EncodeToString(chainPEM),
+			"tls.key": base64.StdEncoding.EncodeToString(keyPEM),
+		},
+	}
+	secJSON, err := json.Marshal(secObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
+	cmd.Dir = dlRoot
+	cmd.Stdin = strings.NewReader(string(secJSON))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("applying Secret %s/%s: %v\n%s", dlInstallNS, pinOtherSecret, err, out)
+	}
+}
+
+// pinRunProviderAs runs boxe-credprovider-k8s under service account sa with
+// component certificate Secret <sa>-id, and waits until every pod left runs
+// under it.
 func pinRunProviderAs(sa string) error {
-	patch := fmt.Sprintf(`{"spec":{"template":{"spec":{"serviceAccountName":%q}}}}`, sa)
+	secretName := sa + "-id"
+	patch := fmt.Sprintf(
+		`{"spec":{"template":{"spec":{"serviceAccountName":%q,"volumes":[{"name":"id","projected":{"sources":[{"secret":{"name":%q,"items":[{"key":"tls.crt","path":"tls.crt"},{"key":"tls.key","path":"tls.key"}]}},{"clusterTrustBundle":{"signerName":"boxe.dev/component-identity","labelSelector":{},"path":"ca.pem"}}]}}]}}}}`,
+		sa, secretName,
+	)
 	for _, args := range [][]string{
 		{"-n", dlInstallNS, "patch", pinProvider, "--type=strategic", "--field-manager=boxe-e2e", "-p", patch},
 		{"-n", dlInstallNS, "rollout", "status", pinProvider, "--timeout=180s"},
@@ -453,6 +556,7 @@ func TestProviderPinning(t *testing.T) {
 		}
 		_, _ = dlTry("delete", "clusterrolebinding", pinOtherSA, "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "serviceaccount", pinOtherSA, "--ignore-not-found")
+		_, _ = dlTry("-n", dlInstallNS, "delete", "secret", pinOtherSecret, "--ignore-not-found")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", pinNS, "--ignore-not-found", "--wait=false")
 		}
@@ -464,6 +568,7 @@ func TestProviderPinning(t *testing.T) {
 kubectl --context %[1]s -n %[2]s create serviceaccount %[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s create clusterrolebinding %[3]s --clusterrole=%[4]s --serviceaccount=%[2]s:%[3]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, dlInstallNS, pinOtherSA, pinOwnSA))
+	pinEnsureOtherIDSecret(t, td)
 
 	secret := hcRandom("boxe-e2e-pin-")
 	pki := t.TempDir()
