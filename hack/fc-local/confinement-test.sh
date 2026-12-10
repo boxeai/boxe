@@ -17,6 +17,14 @@ k() {
   kubectl --context "${CTX}" "$@"
 }
 
+host_exec() {
+  if [ "${BOXE_HOST_LOCAL:-0}" = "1" ]; then
+    "$@"
+  else
+    limactl shell "${NAME}" "$@"
+  fi
+}
+
 cleanup() {
   k delete namespace "${NS}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   k delete sandboxclass "${CLASS}" --ignore-not-found >/dev/null 2>&1 || true
@@ -110,9 +118,9 @@ echo "    Verified boxe-anchor-deny-all NetworkPolicy exists in ${NS}."
 # Verify boxe-runner /readyz, /healthz, and /metrics.
 RUNNER_POD="$(k -n boxe-system get pods -l app.kubernetes.io/name=boxe-runner -o jsonpath='{.items[0].metadata.name}')"
 RUNNER_IP="$(k -n boxe-system get pod "${RUNNER_POD}" -o jsonpath='{.status.podIP}')"
-limactl shell "${NAME}" curl -sf "http://${RUNNER_IP}:8081/healthz" >/dev/null
-limactl shell "${NAME}" curl -sf "http://${RUNNER_IP}:8081/readyz" >/dev/null
-limactl shell "${NAME}" curl -sf "http://${RUNNER_IP}:9091/metrics" | grep -q 'boxe_runner_vms_active'
+host_exec curl -sf "http://${RUNNER_IP}:8081/healthz" >/dev/null
+host_exec curl -sf "http://${RUNNER_IP}:8081/readyz" >/dev/null
+host_exec curl -sf "http://${RUNNER_IP}:9091/metrics" | grep -q 'boxe_runner_vms_active'
 echo "    Verified boxe-runner /healthz, /readyz, and /metrics."
 
 exec_guest() {
@@ -168,7 +176,7 @@ echo "    PASS: IPv6 egress denied."
 echo "==> [5/6] Restarting boxe-runner DaemonSet Pod (chaos / re-adoption test)"
 POD_UID="$(k -n "${NS}" get pod "${SBX}" -o jsonpath='{.metadata.uid}')"
 UNIT="boxe-vm-${POD_UID}.service"
-PID_BEFORE="$(limactl shell "${NAME}" systemctl show -p MainPID --value "${UNIT}")"
+PID_BEFORE="$(host_exec systemctl show -p MainPID --value "${UNIT}")"
 if [ -z "${PID_BEFORE}" ] || [ "${PID_BEFORE}" = "0" ]; then
   echo "FAIL: could not determine MainPID of ${UNIT} before restart" >&2
   exit 1
@@ -178,7 +186,7 @@ echo "    Before restart: ${UNIT} MainPID=${PID_BEFORE}"
 k -n boxe-system delete pod -l app.kubernetes.io/name=boxe-runner --wait=true
 k -n boxe-system rollout status daemonset/boxe-runner --timeout=180s
 
-PID_AFTER="$(limactl shell "${NAME}" systemctl show -p MainPID --value "${UNIT}")"
+PID_AFTER="$(host_exec systemctl show -p MainPID --value "${UNIT}")"
 if [ "${PID_BEFORE}" != "${PID_AFTER}" ]; then
   echo "FAIL: VM restarted during boxe-runner restart! before=${PID_BEFORE} after=${PID_AFTER}" >&2
   exit 1
@@ -186,8 +194,8 @@ fi
 echo "    PASS: ${UNIT} survived with identical MainPID=${PID_AFTER}."
 
 # Verify host nftables fence is still intact in the VM's netns.
-limactl shell "${NAME}" sudo ip netns exec "bx-${POD_UID}" nft list table inet boxe_fence >/dev/null
-limactl shell "${NAME}" sudo ip netns exec "bx-${POD_UID}" nft list table arp boxe_fence_arp >/dev/null
+host_exec sudo ip netns exec "bx-${POD_UID}" nft list table inet boxe_fence >/dev/null
+host_exec sudo ip netns exec "bx-${POD_UID}" nft list table arp boxe_fence_arp >/dev/null
 echo "    PASS: host nftables fence (boxe_fence + boxe_fence_arp) preserved across restart."
 
 echo "==> [6/6] Verifying exec and egress recovery after boxe-runner re-adoption"

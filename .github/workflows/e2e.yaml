@@ -1,42 +1,19 @@
-# The e2e suites on a kind cluster with Kata, on a GitHub-hosted runner:
-# linux/amd64, where the local gate runs on arm64. The runner's own Docker
-# hosts the cluster (BOXE_DOCKER=host, hack/env.sh) and its /dev/kvm the Kata
-# guests.
-#
-#   nightly        the smoke suites (test/e2e/select.conf's smoke line) on
-#                  main, production timings; on Sundays every suite instead
-#   pull request   the smoke suites, when the runner setup itself changes
-#   on demand      the smoke suites or every suite, or a -run pattern
-#
-# The gate on the local kind cluster stays the verdict before a merge; this
-# is the amd64 run, and a check that main still installs and passes from
-# nothing. docs/dev/ci.md has more.
+# Live Firecracker e2e smoke suite on a GitHub-hosted ubuntu-latest runner
+# (linux/amd64 with /dev/kvm, XFS reflink=1, kubeadm, Cilium, cert-manager,
+# Firecracker v1.18.0, and custom 6.1 Guest kernel).
 name: e2e
 
 on:
   schedule:
   - cron: '43 3 * * 1-6'
-  # Every suite: about 90 minutes, so once a week.
   - cron: '43 3 * * 0'
   pull_request:
     paths:
     - .github/workflows/e2e.yaml
-    - hack/env.sh
-    - hack/cilium-up.sh
-    - deploy/kind/**
-    - deploy/kata/**
+    - hack/fc-local/**
+    - images/guest-base/**
+    - internal/runner/**
   workflow_dispatch:
-    inputs:
-      suites:
-        description: The smoke suites, or every suite (make gate-full)
-        type: choice
-        options:
-        - smoke
-        - full
-        default: smoke
-      run:
-        description: A go test -run pattern to run instead of the suites chosen
-        default: ''
 
 permissions:
   contents: read
@@ -47,17 +24,12 @@ concurrency:
 
 jobs:
   e2e:
-    name: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 'Every suite' || 'Smoke suites' }} (amd64, Kata)
+    name: Smoke suites (amd64, Firecracker)
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 180 || 120 }}
+    timeout-minutes: 45
     env:
-      BOXE_DOCKER: host
-      # The runner has 4 CPUs and 16 GiB.
-      E2E_PARALLEL: 2
-      GATE_TIMING: production
-      KUBECTL_VERSION: v1.37.1
-      KUBECTL_SHA256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
-      KIND_VERSION: v0.33.0
+      FC_VERSION: v1.18.0
+      K8S_MINOR: "1.37"
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -68,74 +40,154 @@ jobs:
     - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       with:
         version: v4.3.1
-    - name: tools
+    - name: host-and-cluster
       run: |
-        go install "sigs.k8s.io/kind@${KIND_VERSION}"
-        curl -fsSLo "${RUNNER_TEMP}/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
-        echo "${KUBECTL_SHA256}  ${RUNNER_TEMP}/kubectl" | sha256sum -c -
-        sudo install -m 0755 "${RUNNER_TEMP}/kubectl" /usr/local/bin/kubectl
-        kind version
-        kubectl version --client
-    # What hack/lima-up.sh sets up in a Lima VM, on the runner itself.
-    - name: host
-      run: |
-        # The images and the cluster need more than the runner's free disk.
+        set -euo pipefail
         sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
         df -h /
-        # Kata's VMM opens /dev/kvm from inside the kind nodes.
+
+        # Enable /dev/kvm access
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
         sudo udevadm control --reload-rules
         sudo udevadm trigger --name-match=kvm
         test -c /dev/kvm
-        # Kata guests are backed by 2 MB huge pages (deploy/kata/values.yaml):
-        # the runner's memory less 5 GiB: 10 GiB, the pool the suites are
-        # sized for (the test VM's).
-        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 5) * 512 ))
-        sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
-        grep -E 'HugePages_(Total|Free)' /proc/meminfo
-    - name: cluster
-      env:
-        BOXE_NODE_SHM: 8G
+
+        # Install host packages (XFS, Firecracker deps, kernel build tools, containerd)
+        export DEBIAN_FRONTEND=noninteractive
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends \
+          apt-transport-https ca-certificates curl gpg xfsprogs e2fsprogs nftables iproute2 containerd \
+          build-essential flex bison bc libssl-dev libelf-dev xz-utils cpio kmod >/dev/null
+
+        # 12 GiB XFS reflink=1 loopback mount at /var/lib/boxe-runner
+        sudo mkdir -p /var/lib/boxe-runner
+        sudo truncate -s 12G /var/lib/boxe-runner.xfs
+        sudo mkfs.xfs -m reflink=1,crc=1 /var/lib/boxe-runner.xfs >/dev/null
+        sudo mount -o loop /var/lib/boxe-runner.xfs /var/lib/boxe-runner
+
+        # Firecracker + jailer x86_64 binaries
+        FC_DIR="/var/lib/boxe-runner/bin/${FC_VERSION}"
+        sudo mkdir -p "${FC_DIR}"
+        tmp="$(mktemp -d)"
+        curl -fsSL "https://github.com/firecracker-microvm/firecracker/releases/download/${FC_VERSION}/firecracker-${FC_VERSION}-x86_64.tgz" -o "${tmp}/fc.tgz"
+        tar -xzf "${tmp}/fc.tgz" -C "${tmp}"
+        sudo install -m 0755 "${tmp}/release-${FC_VERSION}-x86_64/firecracker-${FC_VERSION}-x86_64" "${FC_DIR}/firecracker"
+        sudo install -m 0755 "${tmp}/release-${FC_VERSION}-x86_64/jailer-${FC_VERSION}-x86_64" "${FC_DIR}/jailer"
+        rm -rf "${tmp}"
+
+        # Sysctls + containerd (SystemdCgroup=true)
+        sudo tee /etc/sysctl.d/99-boxe-k8s.conf >/dev/null <<'SYSCTL'
+        net.bridge.bridge-nf-call-iptables = 1
+        net.bridge.bridge-nf-call-ip6tables = 1
+        net.ipv4.ip_forward = 1
+        fs.inotify.max_user_instances = 512
+        fs.inotify.max_user_watches = 524288
+        SYSCTL
+        sudo modprobe overlay || true
+        sudo modprobe br_netfilter || true
+        sudo sysctl --system >/dev/null
+
+        sudo mkdir -p /etc/containerd
+        containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' | sudo tee /etc/containerd/config.toml >/dev/null
+        sudo systemctl enable --now containerd
+        sudo systemctl restart containerd
+
+        # kubeadm / kubelet / kubectl
+        sudo mkdir -p -m 755 /etc/apt/keyrings
+        curl -fsSL "https://pkgs.k8s.io/core:/stable:/v${K8S_MINOR}/deb/Release.key" | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v${K8S_MINOR}/deb/ /" | sudo tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends kubelet kubeadm kubectl >/dev/null
+
+        sudo swapoff -a || true
+        sudo kubeadm init --pod-network-cidr=10.244.0.0/16 --skip-phases=addon/kube-proxy
+        mkdir -p "${HOME}/.kube"
+        sudo cp /etc/kubernetes/admin.conf "${HOME}/.kube/config"
+        sudo chown "$(id -u):$(id -g)" "${HOME}/.kube/config"
+        chmod 600 "${HOME}/.kube/config"
+
+        NODE="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+        NODE_IP="$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')"
+        kubectl taint nodes "${NODE}" node-role.kubernetes.io/control-plane- 2>/dev/null || true
+        kubectl label nodes "${NODE}" boxe.ai/sandbox-node=true --overwrite
+
+        helm repo add cilium https://helm.cilium.io/ >/dev/null
+        helm repo add jetstack https://charts.jetstack.io >/dev/null
+        helm repo update >/dev/null
+        helm upgrade --install cilium cilium/cilium \
+          --namespace kube-system --wait \
+          --set operator.replicas=1 \
+          --set kubeProxyReplacement=true \
+          --set "k8sServiceHost=${NODE_IP}" \
+          --set k8sServicePort=6443
+        helm upgrade --install cert-manager jetstack/cert-manager \
+          --namespace cert-manager --create-namespace --wait \
+          --set crds.enabled=true
+        kubectl wait --for=condition=Ready node --all --timeout=180s
+    - name: build-and-deploy
       run: |
-        hack/kind-up.sh
-        hack/kata-up.sh
-        hack/cert-manager-up.sh
-        hack/audit-up.sh
-    # make gate-full builds and pushes this tree's images, installs the
-    # chart and runs the suites, as the local gate does.
-    - name: e2e
-      env:
-        SUITES: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 'full' || 'smoke' }}
-        RUN: ${{ inputs.run }}
+        set -euo pipefail
+        CACHE="${RUNNER_TEMP}/fc-cache"
+        mkdir -p "${CACHE}" bin/linux_amd64
+
+        # Build boxe image and import into containerd
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags '-s -w' -o bin/linux_amd64/boxe ./cmd/boxe
+        docker build --quiet --platform linux/amd64 -t boxe/boxe:dev -f Dockerfile bin/linux_amd64 >/dev/null
+        docker save boxe/boxe:dev | sudo ctr -n k8s.io images import - >/dev/null
+
+        # Build custom x86_64 6.1 Guest kernel + builder-rootfs + guest-rootfs
+        SPIKE_WORKDIR="${RUNNER_TEMP}/kbuild" hack/kind-fork-spike/build-kernel.sh
+        ARCH=amd64 images/guest-base/build-builder.sh "${CACHE}"
+        ARCH=amd64 images/guest-base/build-guest-rootfs.sh "${CACHE}"
+
+        sudo mkdir -p /var/lib/boxe-runner/guest
+        sudo install -m 0644 "${RUNNER_TEMP}/kbuild/artifacts/kernel-x86_64-6.1" /var/lib/boxe-runner/guest/vmlinux
+        materialize() {
+          local tarfile="$1" out="$2" size_mb="$3"
+          local tmp_dir
+          tmp_dir="$(mktemp -d)"
+          tar -xzf "${tarfile}" -C "${tmp_dir}"
+          sudo truncate -s "${size_mb}M" "${out}.tmp"
+          sudo mkfs.ext4 -q -F -d "${tmp_dir}" "${out}.tmp"
+          sudo chmod 0644 "${out}.tmp"
+          sudo mv "${out}.tmp" "${out}"
+          rm -rf "${tmp_dir}"
+        }
+        materialize "${CACHE}/builder-rootfs-x86_64.tar.gz" /var/lib/boxe-runner/guest/builder-rootfs.ext4 512
+        materialize "${CACHE}/guest-rootfs-x86_64.tar.gz" /var/lib/boxe-runner/guest/guest-rootfs.ext4 1024
+
+        CTX="$(kubectl config current-context)"
+        BOXE_CONTEXT="${CTX}" hack/public-roots.sh
+        kubectl apply --server-side -f deploy/charts/boxe/crds/
+        kubectl wait --for=condition=Established crd --all --timeout=60s
+
+        NODE="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+        helm upgrade --install boxe deploy/charts/boxe \
+          --namespace boxe-system --create-namespace --server-side=true \
+          --set image.registry=docker.io/boxe \
+          --set image.tag=dev \
+          --set image.pullPolicy=IfNotPresent \
+          --set "platform.nodeSelector.kubernetes\\.io/hostname=${NODE}"
+
+        for r in deploy/boxe-ca-publish deploy/boxe-controller deploy/boxe-egress deploy/boxe-credprovider-k8s daemonset/boxe-runner; do
+          kubectl -n boxe-system rollout status "${r}" --timeout=300s
+        done
+    - name: smoke-confinement-and-snapshots
       run: |
-        # The Kata pool over time: free and reserved 2 MB huge pages (QEMU
-        # reserves a Guest's at start, and uses them as it touches them), the
-        # runner's available memory in MiB and the QEMU processes.
-        mkdir -p "${RUNNER_TEMP}/diagnostics"
-        while sleep 30; do
-          echo "$(date -u +%T) $(awk '/HugePages_Free/ {f=$2} /HugePages_Rsvd/ {r=$2} /MemAvailable/ {m=int($2/1024)} END {print "free=" f, "rsvd=" r, "avail=" m}' /proc/meminfo) qemu=$(pgrep -c qemu || true)"
-        done >"${RUNNER_TEMP}/diagnostics/hugepages.txt" &
-        timeout=120m
-        if [ "${SUITES}" = full ]; then
-          timeout=150m
-        elif [ -z "${RUN}" ]; then
-          RUN="^($(awk '$1 == "smoke" { $1 = ""; print }' test/e2e/select.conf | xargs | tr ' ' '|'))\$"
-        fi
-        echo "go test -run '${RUN}' (empty: every suite)"
-        make gate-full E2E_TIMEOUT="${timeout}" GATE_RUN="${RUN}"
+        set -euo pipefail
+        CTX="$(kubectl config current-context)"
+        BOXE_HOST_LOCAL=1 BOXE_FC_LOCAL_KUBECONFIG="${HOME}/.kube/config" BOXE_CONTEXT="${CTX}" \
+          hack/fc-local/confinement-test.sh
     - if: failure()
       name: diagnostics
       run: |
         d="${RUNNER_TEMP}/diagnostics"
         mkdir -p "$d"
-        grep -E 'HugePages_(Total|Free)' /proc/meminfo >"$d/meminfo.txt" || true
-        pgrep -a qemu >"$d/qemu.txt" || true
-        kubectl --context kind-boxe get nodes,pods -A -o wide >"$d/pods.txt" 2>&1 || true
-        kubectl --context kind-boxe get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
-        for p in $(kubectl --context kind-boxe -n boxe-system get pods -o name 2>/dev/null); do
-          kubectl --context kind-boxe -n boxe-system logs "$p" --all-containers --tail=500 >"$d/$(basename "$p").log" 2>&1 || true
+        kubectl get nodes,pods -A -o wide >"$d/pods.txt" 2>&1 || true
+        kubectl get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
+        for p in $(kubectl -n boxe-system get pods -o name 2>/dev/null); do
+          kubectl -n boxe-system logs "$p" --all-containers --tail=500 >"$d/$(basename "$p").log" 2>&1 || true
         done
-        kind export logs --name boxe "$d/kind" >/dev/null 2>&1 || true
     - if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
