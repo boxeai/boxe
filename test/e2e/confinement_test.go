@@ -619,8 +619,6 @@ type gateSecrets struct {
 	// intermediate, and the others' roots and intermediates.
 	mitmSKI map[string]bool
 	boxeSKI map[string]string
-	// chainSKI is the component CA intermediate's subject key identifier.
-	chainSKI string
 	// What the needles were built from, for the report.
 	sources []string
 }
@@ -661,13 +659,6 @@ func (s *gateSecrets) cert(name string, c *x509.Certificate) {
 	}
 	if gateIsGatewayCert(c) {
 		return // boxe-egress presents it to boxe-forwarder: allowed
-	}
-	if c.IsCA && s.chainSKI != "" && hex.EncodeToString(c.SubjectKeyId) == s.chainSKI {
-		// The component CA intermediate, in boxe-egress's chain to
-		// boxe-forwarder. By key, not by bytes: a renewal keeps the key,
-		// and a component serves the one it was issued under until its
-		// own certificate renews.
-		return
 	}
 	ours := s.boxeSKI[hex.EncodeToString(c.AuthorityKeyId)] != "" || s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] != ""
 	for _, u := range c.URIs {
@@ -744,8 +735,13 @@ func (s *gateSecrets) scalarIn(name string, der, d []byte) {
 	}
 }
 
-// pemFile adds every certificate and key in a PEM file.
+// pemFile adds every certificate and key in a PEM file. The CA certificates
+// that follow boxe-egress's own certificate are the chain it presents to
+// boxe-forwarder in every handshake, so they are allowed in a Guest: the
+// intermediate the gateway was issued under, which after a renewal is no
+// longer the one in the CA's Secret.
 func (s *gateSecrets) pemFile(name string, b []byte) {
+	gatewayChain := false
 	for i := 0; ; i++ {
 		var blk *pem.Block
 		blk, b = pem.Decode(b)
@@ -756,6 +752,13 @@ func (s *gateSecrets) pemFile(name string, b []byte) {
 		switch {
 		case blk.Type == "CERTIFICATE":
 			if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
+				switch {
+				case i == 0:
+					gatewayChain = gateIsGatewayCert(c)
+				case gatewayChain && c.IsCA:
+					sum := sha256.Sum256(c.Raw)
+					s.bundle[hex.EncodeToString(sum[:])] = "boxe-egress's chain, presented to boxe-forwarder in every handshake"
+				}
 				s.cert(n, c)
 			}
 		case strings.Contains(blk.Type, "PRIVATE KEY"):
@@ -855,9 +858,6 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			}
 		} else {
 			s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] = sec
-			if sec == "boxe-component-ca-intermediate" {
-				s.chainSKI = hex.EncodeToString(c.SubjectKeyId)
-			}
 		}
 	}
 	for _, sec := range secrets {
@@ -874,6 +874,11 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			pods = append(pods, podRef{f[0], f[1], f[2]})
 		}
 	}
+	// boxe-egress first: the chain it presents is allowed, and the other
+	// components' files hold the same intermediate.
+	sort.SliceStable(pods, func(i, j int) bool {
+		return strings.HasPrefix(pods[i].name, "boxe-egress-") && !strings.HasPrefix(pods[j].name, "boxe-egress-")
+	})
 	for _, p := range pods {
 		// The regular files themselves: projected volumes' symlinks are
 		// owned by the pod's user in a sticky directory, which
