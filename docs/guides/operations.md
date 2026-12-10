@@ -49,7 +49,7 @@ It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments 
 
 ## Decision events, metrics, and alerts
 
-Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-controller`, `boxe-identity`; `:15021/stats/prometheus` on Envoy). Full schemas and metrics: [Decision events](../reference/decision-events.md).
+Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-controller`, `boxe-identity`, `boxe-runner`; `:15021/stats/prometheus` on Envoy). `boxe-runner` also serves `/healthz` and `/readyz` on `:8081` and emits Kubernetes `Warning` Events on VM and snapshot failures. Full schemas and metrics: [Decision events](../reference/decision-events.md).
 
 Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `extproc_unavailable` spikes and `boxe-ca-publish` unavailability):
 
