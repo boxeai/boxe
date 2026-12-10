@@ -39,11 +39,23 @@ type Policies interface {
 // ErrPolicyUnknown: the effective policy cannot be determined.
 var ErrPolicyUnknown = errors.New("egress policy unknown")
 
+// RunnerClaim is the channel-bound Sandbox identity asserted by boxe-runner
+// over component mTLS on :8443.
+type RunnerClaim struct {
+	Namespace   string
+	SandboxName string
+	SandboxUID  string
+	PodUID      string
+	InstanceUID string
+}
+
 // ConnectRequest is one incoming CONNECT request on :8443.
 type ConnectRequest struct {
 	Method, Protocol, Authority, Path string
 	// AuthHeader is the Proxy-Authorization header value ("Bearer <token>").
 	AuthHeader string
+	// Runner carries the channel-bound Sandbox identity asserted by boxe-runner.
+	Runner RunnerClaim
 	// SourceIP is the peer's IPv4 address from the TCP connection.
 	SourceIP netip.Addr
 	Now      time.Time
@@ -74,20 +86,37 @@ type Accepted struct {
 	Identity string // "<spiffeID> <sandboxUID> <podUID>"
 }
 
-// Authenticator verifies Sandbox pod bearer tokens against TokenReview and
-// live Kubernetes state (freshness, pod UID, phase, source IP, RuntimeClass,
-// non-system namespace, Bound binding, and effective EgressPolicy).
+// Authenticator verifies boxe-runner bearer tokens against TokenReview and
+// live Kubernetes state (freshness, runner Pod UID/node, node-authorizer check
+// that the claimed Anchor Pod is scheduled on the runner's node, non-system
+// namespace, Bound binding, and effective EgressPolicy).
 type Authenticator struct {
-	TrustDomain           string
-	AllowedRuntimeClasses []string
-	Reviewer              TokenReviewer
-	Cluster               Cluster
-	Policies              Policies
+	TrustDomain          string
+	RunnerNamespace      string
+	RunnerServiceAccount string
+	Reviewer             TokenReviewer
+	Cluster              Cluster
+	Policies             Policies
 }
 
-// AuthenticateSandbox verifies the bearer token and binds it to the live
-// Sandbox pod and source IP. Used for both CONNECT and POST /dns-query.
-func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader string, sourceIP netip.Addr) (*AuthenticatedSandbox, *Refusal) {
+func (a *Authenticator) runnerNS() string {
+	if a.RunnerNamespace != "" {
+		return a.RunnerNamespace
+	}
+	return "boxe-system"
+}
+
+func (a *Authenticator) runnerSA() string {
+	if a.RunnerServiceAccount != "" {
+		return a.RunnerServiceAccount
+	}
+	return "boxe-runner"
+}
+
+// AuthenticateSandbox verifies the runner's node-bound bearer token and binds
+// the claimed Sandbox Anchor Pod to the runner's node and live Kubernetes
+// state. Used for both CONNECT and POST /dns-query.
+func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader string, claim RunnerClaim) (*AuthenticatedSandbox, *Refusal) {
 	token, ok := parseBearer(authHeader)
 	if !ok {
 		return nil, &Refusal{Status: 403, Reason: ReasonTokenInvalid, Detail: "missing or malformed bearer token"}
@@ -105,23 +134,40 @@ func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader stri
 		}
 		return nil, &Refusal{Status: 503, Reason: ReasonIdentityStateUnknown, Detail: err.Error()}
 	}
-
-	pod, ok := a.Cluster.Pod(tok.Namespace, tok.PodName)
-	if !ok {
-		return nil, &Refusal{Status: 403, Reason: ReasonPodNotFound}
+	if tok.Namespace != a.runnerNS() || tok.ServiceAccount != a.runnerSA() {
+		return nil, &Refusal{Status: 403, Reason: ReasonTokenInvalid, Detail: "bearer token is not from boxe-runner"}
 	}
-	if string(pod.UID) != tok.PodUID {
-		return nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch}
+
+	runnerPod, ok := a.Cluster.Pod(tok.Namespace, tok.PodName)
+	if !ok {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodNotFound, Detail: "runner pod not found"}
+	}
+	if string(runnerPod.UID) != tok.PodUID {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch, Detail: "runner pod UID mismatch"}
+	}
+	if runnerPod.DeletionTimestamp != nil || runnerPod.Status.Phase != corev1.PodRunning {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodNotActive, Detail: "runner pod not active"}
+	}
+	runnerNode := runnerPod.Spec.NodeName
+	if runnerNode == "" {
+		return nil, &Refusal{Status: 403, Reason: ReasonNodeMismatch, Detail: "runner pod has no scheduled node"}
+	}
+	if tok.NodeName != "" && tok.NodeName != runnerNode {
+		return nil, &Refusal{Status: 403, Reason: ReasonNodeMismatch, Detail: "token node-name does not match runner pod node"}
+	}
+
+	if claim.Namespace == "" || claim.SandboxName == "" || claim.SandboxUID == "" || claim.PodUID == "" {
+		return nil, &Refusal{Status: 403, Reason: ReasonTokenInvalid, Detail: "incomplete runner channel identity headers"}
+	}
+	pod, ok := a.Cluster.PodByUID(claim.PodUID)
+	if !ok || pod.Namespace != claim.Namespace {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodNotFound}
 	}
 	if pod.DeletionTimestamp != nil || (pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending) {
 		return nil, &Refusal{Status: 403, Reason: ReasonPodNotActive}
 	}
-	podIP, err := netip.ParseAddr(pod.Status.PodIP)
-	if err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap() {
-		return nil, &Refusal{Status: 403, Reason: ReasonSourceIPMismatch, Detail: "source IP does not match pod status.podIP"}
-	}
-	if !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {
-		return nil, &Refusal{Status: 403, Reason: ReasonRuntimeClassNotAllowed}
+	if pod.Spec.NodeName == "" || pod.Spec.NodeName != runnerNode {
+		return nil, &Refusal{Status: 403, Reason: ReasonNodeMismatch, Detail: "sandbox pod is not scheduled on runner node"}
 	}
 	if sandboxpod.InSystemNamespace(pod) {
 		return nil, &Refusal{Status: 403, Reason: ReasonSandboxInSystemNamespace}
@@ -139,9 +185,16 @@ func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader stri
 	default:
 		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
 	}
+	if b.SandboxName != claim.SandboxName || string(b.SandboxUID) != claim.SandboxUID {
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
+	}
+	es := sandboxOf(b)
+	if claim.InstanceUID != "" {
+		es.InstanceUID = guestName(claim.InstanceUID)
+	}
 	return &AuthenticatedSandbox{
 		Binding:  b,
-		Sandbox:  sandboxOf(b),
+		Sandbox:  es,
 		Identity: b.SPIFFEID + " " + string(b.SandboxUID) + " " + string(b.PodUID),
 	}, nil
 }
@@ -152,7 +205,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, r ConnectRequest) (*Ac
 	if !ok {
 		return nil, &Refusal{Status: 400, Reason: ReasonConnectMalformed}
 	}
-	as, ref := a.AuthenticateSandbox(ctx, r.AuthHeader, r.SourceIP)
+	as, ref := a.AuthenticateSandbox(ctx, r.AuthHeader, r.Runner)
 	if ref != nil {
 		return nil, ref
 	}

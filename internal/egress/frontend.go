@@ -33,12 +33,19 @@ const (
 	HeaderPolicy     = "x-boxe-policy"
 	HeaderDialedPort = "x-boxe-dialed-port"
 	HeaderTunnelID   = "x-boxe-tunnel-id"
+
+	// Channel-bound identity headers stamped by boxe-runner over component mTLS.
+	HeaderRunnerNamespace   = "X-Boxe-Runner-Namespace"
+	HeaderRunnerSandbox     = "X-Boxe-Runner-Sandbox"
+	HeaderRunnerSandboxUID  = "X-Boxe-Runner-Sandbox-UID"
+	HeaderRunnerPodUID      = "X-Boxe-Runner-Pod-UID"
+	HeaderRunnerInstanceUID = "X-Boxe-Runner-Instance-UID"
 )
 
 // DoS and concurrency limits on :8443: per source IP before authentication,
 // per pod UID after it.
 const (
-	maxConnsPerIP        = 16
+	maxConnsPerIP        = 256
 	maxConnsPerPod       = 8
 	maxStreamsPerPod     = 100
 	requestsPerSecPod    = 200.0
@@ -181,9 +188,18 @@ func (f *Frontend) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func runnerClaimFromHeaders(h http.Header) RunnerClaim {
+	return RunnerClaim{
+		Namespace:   strings.TrimSpace(h.Get(HeaderRunnerNamespace)),
+		SandboxName: strings.TrimSpace(h.Get(HeaderRunnerSandbox)),
+		SandboxUID:  strings.TrimSpace(h.Get(HeaderRunnerSandboxUID)),
+		PodUID:      strings.TrimSpace(h.Get(HeaderRunnerPodUID)),
+		InstanceUID: strings.TrimSpace(h.Get(HeaderRunnerInstanceUID)),
+	}
+}
+
 func (f *Frontend) handleDNS(w http.ResponseWriter, r *http.Request) {
-	srcIP := parseRemoteIP(r.RemoteAddr)
-	as, ref := f.cfg.Auth.AuthenticateSandbox(r.Context(), r.Header.Get("Authorization"), srcIP)
+	as, ref := f.cfg.Auth.AuthenticateSandbox(r.Context(), r.Header.Get("Authorization"), runnerClaimFromHeaders(r.Header))
 	if ref != nil {
 		f.cfg.Log.Info("DNS request refused", "reason", ref.Reason, "status", ref.Status, "detail", ref.Detail, "remote", r.RemoteAddr)
 		writeDeny(w, ref.Status, ref.Reason)
@@ -236,6 +252,7 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		Authority:  r.Host,
 		Path:       r.URL.Path,
 		AuthHeader: r.Header.Get("Proxy-Authorization"),
+		Runner:     runnerClaimFromHeaders(r.Header),
 		SourceIP:   srcIP,
 		Now:        time.Now(),
 	}

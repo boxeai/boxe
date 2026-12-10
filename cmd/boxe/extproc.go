@@ -232,11 +232,10 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 
 	auth := &egress.Authenticator{
-		TrustDomain:           *trustDomain,
-		AllowedRuntimeClasses: allowedRC,
-		Reviewer:              &egress.KubeTokenReviewer{Client: kc},
-		Cluster:               watcher,
-		Policies:              watcher,
+		TrustDomain: *trustDomain,
+		Reviewer:    &egress.KubeTokenReviewer{Client: kc},
+		Cluster:     watcher,
+		Policies:    watcher,
 	}
 	dns := dnsrelay.New(dnsrelay.Config{
 		Upstreams: upstreams,
@@ -266,14 +265,14 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("frontend listen %s: %w", *frontendListen, err)
 		}
-		feTLS := &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			MaxVersion: tls.VersionTLS13,
-			NextProtos: []string{h2conn.ALPN},
-			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-				return src.Certificate(), nil
-			},
+		runnerID, err := spiffeid.Component(*trustDomain, installsettings.Namespace, "boxe-runner")
+		if err != nil {
+			return err
 		}
+		feTLS := src.ServerConfig(tlsconfig.AuthorizeIDs(runnerID))
+		feTLS.MinVersion = tls.VersionTLS13
+		feTLS.MaxVersion = tls.VersionTLS13
+		feTLS.NextProtos = []string{h2conn.ALPN}
 		fe, err = egress.NewFrontend(egress.FrontendConfig{
 			ServerTLS: feTLS,
 			EnvoyAddr: *envoyAddr,

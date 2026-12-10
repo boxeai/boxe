@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"testing"
 	"time"
@@ -18,9 +19,10 @@ import (
 )
 
 const (
-	td         = "boxe.local"
-	validToken = "pod-token-build-7"
-	podIPStr   = "10.244.1.15"
+	td          = "boxe.local"
+	validToken  = "runner-token-worker-1"
+	podIPStr    = "10.244.1.15"
+	runnerNode1 = "worker-1"
 )
 
 var (
@@ -96,19 +98,33 @@ func newWorld(t *testing.T) *world {
 	w := &world{}
 	w.cluster = &fakeCluster{
 		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid"}},
-		pods: map[string]*corev1.Pod{"research/build-7": {
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "research", Name: "build-7", UID: "pod-uid",
-				Labels:          map[string]string{"boxe.ai/profile": "coding", "other": "x"},
-				OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
+		pods: map[string]*corev1.Pod{
+			"research/build-7": {
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: "research", Name: "build-7", UID: "pod-uid",
+					Labels:          map[string]string{"boxe.ai/profile": "coding", "other": "x"},
+					OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
+				},
+				Spec:   corev1.PodSpec{NodeName: runnerNode1},
+				Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: podIPStr},
 			},
-			Spec:   corev1.PodSpec{RuntimeClassName: ptr.To("kata-qemu"), NodeName: "worker-1"},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: podIPStr},
-		}},
+			"boxe-system/boxe-runner-w1": {
+				ObjectMeta: metav1.ObjectMeta{Namespace: "boxe-system", Name: "boxe-runner-w1", UID: "runner-pod-uid"},
+				Spec:       corev1.PodSpec{NodeName: runnerNode1},
+				Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.244.1.2"},
+			},
+		},
 	}
 	w.reviewer = &fakeReviewer{
 		tokens: map[string]TokenInfo{
-			validToken: {Namespace: "research", PodName: "build-7", PodUID: "pod-uid", ExpiresAt: now.Add(time.Hour)},
+			validToken: {
+				Namespace:      "boxe-system",
+				ServiceAccount: "boxe-runner",
+				PodName:        "boxe-runner-w1",
+				PodUID:         "runner-pod-uid",
+				NodeName:       runnerNode1,
+				ExpiresAt:      now.Add(time.Hour),
+			},
 		},
 	}
 	p := egressPolicy("research", "coding",
@@ -122,12 +138,31 @@ func newWorld(t *testing.T) *world {
 
 func (w *world) auth() *Authenticator {
 	return &Authenticator{
-		TrustDomain:           td,
-		AllowedRuntimeClasses: []string{"kata-qemu"},
-		Reviewer:              w.reviewer,
-		Cluster:               w.cluster,
-		Policies:              w.policies,
+		TrustDomain: td,
+		Reviewer:    w.reviewer,
+		Cluster:     w.cluster,
+		Policies:    w.policies,
 	}
+}
+
+func defaultRunnerClaim() RunnerClaim {
+	return RunnerClaim{
+		Namespace:   "research",
+		SandboxName: "build-7",
+		SandboxUID:  "sbx-uid",
+		PodUID:      "pod-uid",
+		InstanceUID: "inst-1",
+	}
+}
+
+func runnerHeaders(h http.Header) http.Header {
+	c := defaultRunnerClaim()
+	h.Set(HeaderRunnerNamespace, c.Namespace)
+	h.Set(HeaderRunnerSandbox, c.SandboxName)
+	h.Set(HeaderRunnerSandboxUID, c.SandboxUID)
+	h.Set(HeaderRunnerPodUID, c.PodUID)
+	h.Set(HeaderRunnerInstanceUID, c.InstanceUID)
+	return h
 }
 
 func connectReq(token string) ConnectRequest {
@@ -139,6 +174,7 @@ func connectReq(token string) ConnectRequest {
 		Method:     "CONNECT",
 		Authority:  "203.0.113.10:443",
 		AuthHeader: auth,
+		Runner:     defaultRunnerClaim(),
 		SourceIP:   podIP,
 		Now:        now,
 	}

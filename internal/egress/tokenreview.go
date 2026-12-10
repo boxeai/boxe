@@ -26,22 +26,25 @@ const (
 	maxTokenCacheEntries = 16384
 	tokenReviewTimeout   = 5 * time.Second
 
-	extraPodName = "authentication.kubernetes.io/pod-name"
-	extraPodUID  = "authentication.kubernetes.io/pod-uid"
-	saPrefix     = "system:serviceaccount:"
+	extraPodName  = "authentication.kubernetes.io/pod-name"
+	extraPodUID   = "authentication.kubernetes.io/pod-uid"
+	extraNodeName = "authentication.kubernetes.io/node-name"
+	saPrefix      = "system:serviceaccount:"
 )
 
 // ErrTokenInvalid indicates the bearer token failed authentication or lacked
 // required pod claims (403, not 503).
 var ErrTokenInvalid = errors.New("token invalid")
 
-// TokenInfo is the pod identity extracted from a verified Kubernetes
-// projected ServiceAccountToken.
+// TokenInfo is the pod and service-account identity extracted from a verified
+// Kubernetes projected ServiceAccountToken.
 type TokenInfo struct {
-	Namespace string
-	PodName   string
-	PodUID    string
-	ExpiresAt time.Time
+	Namespace      string
+	ServiceAccount string
+	PodName        string
+	PodUID         string
+	NodeName       string
+	ExpiresAt      time.Time
 }
 
 // TokenReviewer authenticates a bearer token and returns the bound pod's
@@ -140,12 +143,13 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 	if len(res.Status.Audiences) > 0 && !slices.Contains(res.Status.Audiences, aud) {
 		return TokenInfo{}, fmt.Errorf("%w: token audiences %v do not include %q", ErrTokenInvalid, res.Status.Audiences, aud)
 	}
-	ns, ok := serviceAccountNamespace(res.Status.User.Username)
+	ns, sa, ok := serviceAccountParts(res.Status.User.Username)
 	if !ok {
 		return TokenInfo{}, fmt.Errorf("%w: subject is not a service account", ErrTokenInvalid)
 	}
 	podName := firstExtra(res.Status.User.Extra, extraPodName)
 	podUID := firstExtra(res.Status.User.Extra, extraPodUID)
+	nodeName := firstExtra(res.Status.User.Extra, extraNodeName)
 	if podName == "" || podUID == "" {
 		return TokenInfo{}, fmt.Errorf("%w: token is not bound to a pod", ErrTokenInvalid)
 	}
@@ -161,10 +165,12 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 		}
 	}
 	info := TokenInfo{
-		Namespace: ns,
-		PodName:   podName,
-		PodUID:    podUID,
-		ExpiresAt: exp,
+		Namespace:      ns,
+		ServiceAccount: sa,
+		PodName:        podName,
+		PodUID:         podUID,
+		NodeName:       nodeName,
+		ExpiresAt:      exp,
 	}
 
 	k.mu.Lock()
@@ -188,16 +194,16 @@ func (k *KubeTokenReviewer) Review(ctx context.Context, token string) (TokenInfo
 	return info, nil
 }
 
-func serviceAccountNamespace(username string) (string, bool) {
+func serviceAccountParts(username string) (string, string, bool) {
 	rest, ok := strings.CutPrefix(username, saPrefix)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	ns, sa, ok := strings.Cut(rest, ":")
 	if !ok || ns == "" || sa == "" || strings.Contains(sa, ":") {
-		return "", false
+		return "", "", false
 	}
-	return ns, true
+	return ns, sa, true
 }
 
 func firstExtra(extra map[string]authenticationv1.ExtraValue, key string) string {
