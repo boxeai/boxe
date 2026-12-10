@@ -70,12 +70,13 @@ Each producer enforces a per-Sandbox token bucket (`--event-rate` default `100`/
 
 ## Metrics
 
-All metric labels use bounded enums (never hosts, paths, or Sandbox names). Endpoints: `:9091/metrics` (`boxe-extproc`, `boxe-controller`, `boxe-identity`), `:15021/stats/prometheus` (Envoy).
+All metric labels use bounded enums (never hosts, paths, or Sandbox names). Endpoints: `:9091/metrics` (`boxe-extproc`, `boxe-controller`, `boxe-identity`), `:8082/metrics` (`boxe-certminter`), `:15021/stats/prometheus` (Envoy).
 
 | Group | Metrics |
 |---|---|
 | Decisions (all enforcers) | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_decision_events_suppressed_total{component,stage,decision,reason}`, `boxe_decision_event_summaries_total{component}`, `boxe_decision_event_write_errors_total{component}` |
 | `boxe-egress` | `boxe_egress_api_stale`, `boxe_egress_stream_resets_total{reason}`, `boxe_egress_connection_records_total{result}`, `boxe_egress_connection_log_lag_bytes`, `boxe_egress_connection_rule_unrecovered_total`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds{outcome}` |
+| `boxe-certminter` | `boxe_egress_certs_mints_total`, `boxe_egress_certs_cache_hits_total`, `boxe_egress_certs_refusals_total{reason}`, `boxe_egress_certs_live_leaves`, `boxe_egress_certs_max_leaves`, `boxe_egress_certs_new_name_rate` |
 | `boxe-controller` & `boxe-identity` | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_{status_writes_total,status_syncs_total}`, `boxe_fence_reconciles_total{result}`, `boxe_sandbox_reconciles_total{result}`, `boxe_identity_token_ready{component}` |
 
 Alerts and runbooks: [Operations](../guides/operations.md).

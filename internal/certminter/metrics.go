@@ -28,9 +28,9 @@ func NewMetrics(reg prometheus.Registerer, prefix string) *Metrics {
 		Live: prometheus.NewGauge(prometheus.GaugeOpts{Name: prefix + "_live_leaves",
 			Help: "Names holding an unexpired leaf in the minter's cache (the quantity the cap bounds)."}),
 		MaxLeaves: prometheus.NewGauge(prometheus.GaugeOpts{Name: prefix + "_max_leaves",
-			Help: "The configured cap on names holding a live leaf (--max-leaves; 0: no cap)."}),
+			Help: "The configured cap on names holding a live leaf (0: no cap)."}),
 		NewNameRate: prometheus.NewGauge(prometheus.GaugeOpts{Name: prefix + "_new_name_rate",
-			Help: "The configured sustained rate of new names per second (--new-name-rate; 0: no limit)."}),
+			Help: "The configured sustained rate of new names per second (0: no limit)."}),
 	}
 	for _, r := range RefusalReasons {
 		m.Refusals.WithLabelValues(r)
