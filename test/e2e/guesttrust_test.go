@@ -277,7 +277,10 @@ spec:
 			return gtFingerprints(gtBundles(t, "boxe.dev/egress-mitm"))
 		}
 		secretCrt := func(secret, key string) string {
-			out, _ := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
+			out, err := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
+			if err != nil {
+				return ""
+			}
 			return strings.TrimSpace(out)
 		}
 		// boxe-certminter caches each host's leaf for 15 minutes: restart
