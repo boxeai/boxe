@@ -46,11 +46,27 @@ func (c *Controller) Run(ctx context.Context) {
 	f := dynamicinformer.NewDynamicSharedInformerFactory(c.R.Dynamic, 10*time.Minute)
 	boxes := f.ForResource(sandboxcli.BoxeSandboxGVR).Informer()
 	classes := f.ForResource(ClassGVR).Informer()
+	snaps := f.ForResource(SnapshotGVR).Informer()
 	cq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	sq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[cache.ObjectName]())
 	go func() {
 		<-ctx.Done()
 		cq.ShutDown()
+		sq.ShutDown()
 	}()
+	enqueueSnap := func(obj any) {
+		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = d.Obj
+		}
+		if m, err := metaOf(obj); err == nil {
+			sq.Add(cache.ObjectName{Namespace: m.GetNamespace(), Name: m.GetName()})
+		}
+	}
+	_, _ = snaps.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    enqueueSnap,
+		UpdateFunc: func(_, n any) { enqueueSnap(n) },
+		DeleteFunc: enqueueSnap,
+	})
 	enqueueClass := func(obj any) {
 		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 			obj = d.Obj
@@ -96,12 +112,16 @@ func (c *Controller) Run(ctx context.Context) {
 
 	f.Start(ctx.Done())
 	kf.Start(ctx.Done())
-	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, classes.HasSynced, pods.HasSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, classes.HasSynced, snaps.HasSynced, pods.HasSynced) {
 		return
 	}
 	c.synced.Store(true)
 	go func() {
 		for c.workClass(ctx, cq) {
+		}
+	}()
+	go func() {
+		for c.workSnapshot(ctx, sq) {
 		}
 	}()
 	workers := max(c.Workers, 1)
@@ -150,6 +170,27 @@ func (c *Controller) workClass(ctx context.Context, q workqueue.TypedRateLimitin
 		return true
 	}
 	q.Forget(name)
+	return true
+}
+
+func (c *Controller) workSnapshot(ctx context.Context, q workqueue.TypedRateLimitingInterface[cache.ObjectName]) bool {
+	key, quit := q.Get()
+	if quit {
+		return false
+	}
+	defer q.Done(key)
+	rctx, cancel := context.WithTimeout(ctx, time.Minute)
+	after, err := c.R.ReconcileSnapshot(rctx, key.Namespace, key.Name)
+	cancel()
+	if err != nil {
+		c.R.Log.Warn("SandboxSnapshot reconcile failed", "namespace", key.Namespace, "snapshot", key.Name, "err", err)
+		q.AddRateLimited(key)
+		return true
+	}
+	q.Forget(key)
+	if after > 0 {
+		q.AddAfter(key, after)
+	}
 	return true
 }
 

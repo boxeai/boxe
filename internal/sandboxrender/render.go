@@ -570,7 +570,11 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		MemoryMiB:     memMiB,
 		Env:           envStrings,
 		SecurityLevel: string(r.Level),
+		Paused:        sb.Spec.Paused,
 		Hostname:      sb.Name,
+	}
+	if sb.Spec.FromSnapshot != nil {
+		vmSpec.FromSnapshot = *sb.Spec.FromSnapshot
 	}
 	if r.Level == v1alpha1.SecurityNonRoot {
 		vmSpec.RunAsUser = r.UID

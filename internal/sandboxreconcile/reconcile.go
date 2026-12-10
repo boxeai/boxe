@@ -43,6 +43,7 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
@@ -141,6 +142,23 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 				fmt.Sprintf("a Pod named %s already exists in %s and is not this Sandbox's: boxe never adopts a Pod; delete one of them, or use another name", name, ns),
 			}, class, RequeueFailed)
 		}
+		if rawSpec := pod.Annotations[podspec.AnnotationVMSpec]; rawSpec != "" {
+			if vmSpec, uerr := podspec.Unmarshal(rawSpec); uerr == nil && vmSpec.Paused != sb.Spec.Paused {
+				vmSpec.Paused = sb.Spec.Paused
+				if updated, merr := vmSpec.Marshal(); merr == nil {
+					patch, _ := json.Marshal(map[string]any{
+						"metadata": map[string]any{
+							"annotations": map[string]string{podspec.AnnotationVMSpec: updated},
+						},
+					})
+					if patched, perr := pods.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: FieldManager}); perr == nil {
+						pod = patched
+					} else {
+						r.Log.Warn("patching paused state on Anchor Pod failed", "namespace", ns, "sandbox", name, "err", perr)
+					}
+				}
+			}
+		}
 	case apierrors.IsNotFound(err):
 		var f *failure
 		pod, class, f, err = r.createPod(ctx, &sb)
@@ -174,6 +192,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
+	case sb.Spec.Paused && sum.Bound && !sum.PodReady:
+		st.Phase = v1alpha1.SandboxPaused
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPaused, "the Sandbox is paused in place"
 	case sum.Bound && sum.PodPhase != string(corev1.PodRunning):
 		st.Phase = v1alpha1.SandboxPending
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPodNotRunning, "the pod is "+sum.PodPhase+", not Running"
@@ -205,6 +226,28 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 		return nil, class, f, err
 	}
 	class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
+	var pinNode, snapUID string
+	if sb.Spec.FromSnapshot != nil {
+		su, serr := r.Dynamic.Resource(SnapshotGVR).Namespace(sb.Namespace).Get(ctx, *sb.Spec.FromSnapshot, metav1.GetOptions{})
+		if apierrors.IsNotFound(serr) {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotFound, fmt.Sprintf("SandboxSnapshot %s/%s not found", sb.Namespace, *sb.Spec.FromSnapshot)}, nil
+		}
+		if serr != nil {
+			return nil, class, nil, fmt.Errorf("reading SandboxSnapshot %s/%s: %w", sb.Namespace, *sb.Spec.FromSnapshot, serr)
+		}
+		var snap v1alpha1.SandboxSnapshot
+		if derr := runtime.DefaultUnstructuredConverter.FromUnstructured(su.Object, &snap); derr != nil {
+			return nil, class, nil, derr
+		}
+		if snap.Status.Phase != v1alpha1.SnapshotReady || snap.Status.Node == "" {
+			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is %q, not Ready", sb.Namespace, snap.Name, snap.Status.Phase)}, nil
+		}
+		if snap.Status.Class == nil || snap.Status.Class.Name != c.Name || snap.Status.Class.UID != string(c.UID) || snap.Status.Class.Generation != c.Generation {
+			return nil, class, &failure{v1alpha1.ReasonClassChanged, fmt.Sprintf("SandboxClass %s changed since SandboxSnapshot %s was taken", c.Name, snap.Name)}, nil
+		}
+		pinNode = snap.Status.Node
+		snapUID = string(snap.UID)
+	}
 	settings, err := r.renderSettings(ctx)
 	if err != nil {
 		return nil, class, nil, err
@@ -212,6 +255,18 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 	pod, ref := sandboxrender.Pod(c, sb, settings)
 	if ref != nil {
 		return nil, class, &failure{ref.Reason, ref.Message}, nil //nolint:nilerr // typed render refusal recorded in Sandbox status, not a controller error
+	}
+	if pinNode != "" {
+		if pod.Spec.NodeSelector == nil {
+			pod.Spec.NodeSelector = map[string]string{}
+		}
+		pod.Spec.NodeSelector["kubernetes.io/hostname"] = pinNode
+		if vmSpec, uerr := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec]); uerr == nil {
+			vmSpec.FromSnapshot = snapUID
+			if updated, merr := vmSpec.Marshal(); merr == nil {
+				pod.Annotations[podspec.AnnotationVMSpec] = updated
+			}
+		}
 	}
 	created, err := r.Kube.CoreV1().Pods(sb.Namespace).Create(ctx, pod, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {

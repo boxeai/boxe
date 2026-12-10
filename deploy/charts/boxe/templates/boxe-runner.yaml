@@ -26,8 +26,9 @@ spec:
   issuerRef: {name: boxe-component-ca-intermediate, kind: Issuer, group: cert-manager.io}
 ---
 # Minimal RBAC: read-only watch of Pods (filtered to spec.nodeName in the
-# informer). No Secrets, no Sandboxes, no SandboxClasses, no EgressPolicies,
-# no Pod writes.
+# informer), read-only watch of SandboxSnapshots, and node-scoped status-only
+# writes on sandboxsnapshots/status (guarded by boxe-runner-snapshot-status).
+# No Secrets, no Sandboxes, no SandboxClasses, no EgressPolicies, no Pod writes.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -36,6 +37,54 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get, list, watch]
+- apiGroups: [boxe.ai]
+  resources: [sandboxsnapshots]
+  verbs: [get, list, watch]
+- apiGroups: [boxe.ai]
+  resources: [sandboxsnapshots/status]
+  verbs: [patch, update]
+---
+# Node-scoped guard on boxe-runner writing sandboxsnapshots/status: admits a
+# status write only when object.metadata.labels['boxe.ai/node'] equals the
+# runner token's node-name claim and controller-owned status fields are unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: boxe-runner-snapshot-status
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [boxe.ai]
+      apiVersions: [v1alpha1]
+      operations: [UPDATE]
+      resources: [sandboxsnapshots/status]
+  matchConditions:
+  - name: is-boxe-runner
+    expression: request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-runner'
+  variables:
+  - name: snapNode
+    expression: object.metadata.?labels[?'boxe.ai/node'].orValue('')
+  - name: callerNodes
+    expression: request.userInfo.?extra[?'authentication.kubernetes.io/node-name'].orValue([])
+  validations:
+  - expression: variables.snapNode != '' && size(variables.callerNodes) == 1 && variables.snapNode == variables.callerNodes[0]
+    message: 'boxe-runner may update status only for SandboxSnapshots labelled with its own node'
+    reason: Forbidden
+  - expression: >-
+      object.?status.?node.orValue('') == oldObject.?status.?node.orValue('') &&
+      object.?status.?sourceSandboxUID.orValue('') == oldObject.?status.?sourceSandboxUID.orValue('') &&
+      object.?status.?sourcePodUID.orValue('') == oldObject.?status.?sourcePodUID.orValue('')
+    message: 'boxe-runner may not modify controller-owned SandboxSnapshot status fields'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: boxe-runner-snapshot-status
+spec:
+  policyName: boxe-runner-snapshot-status
+  validationActions: [Deny]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
